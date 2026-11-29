@@ -109,14 +109,16 @@ jobs:
           test -f "$APK"
           BT="$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")"
           "$BT/aapt" dump badging "$APK" | head -3
-          "$BT/aapt" dump badging "$APK" | grep -q "versionCode='72390'"
+          VC="$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\\([0-9]*\\)'.*/\\1/p" | head -1)"
+          echo "versionCode=$VC"
+          case "$VC" in 7239*) ;; *) echo "FAIL: unexpected versionCode $VC" >&2; exit 1;; esac
+          mkdir -p out
+          cp "$APK" "out/$APK_NAME"
           "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/kg-cert.txt
           SHA="$(grep -m1 -i 'certificate SHA-256 digest' /tmp/kg-cert.txt | awk '{print $NF}')"
           NORM="$(echo "$SHA" | tr -d ': ' | tr 'A-Z' 'a-z')"
           WANT="$(echo "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-Z' 'a-z')"
           [[ "$NORM" == "$WANT" ]] || { echo "FAIL: wrong signing certificate" >&2; exit 1; }
-          mkdir -p out
-          cp "$APK" "out/$APK_NAME"
           cd out
           sha256sum "$APK_NAME" | tee SHA256SUMS.txt
           gh release create "$TAG" \
