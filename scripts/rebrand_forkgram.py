@@ -50,15 +50,15 @@ def patch_regex(path, pattern, repl, expected):
     print("  patched %s (%d)" % (os.path.relpath(path, ROOT), count))
 
 
-def cpp_pem_block():
-    lines = ['"-----BEGIN RSA PUBLIC KEY-----\\n"']
+def cpp_pem_block(prefix=""):
+    lines = [prefix + '"-----BEGIN RSA PUBLIC KEY-----\\n"']
     for chunk in textwrap.wrap(RSA_B64, 64):
         lines.append('"%s\\n"' % chunk)
     lines.append('"-----END RSA PUBLIC KEY-----"')
     return "\n".join(lines)
 
 
-def replace_pem_blocks(path, expected):
+def replace_pem_blocks(path, expected, prefix=""):
     text = read(path)
     marker = '"-----BEGIN RSA PUBLIC KEY-----\\n"'
     end_marker = '"-----END RSA PUBLIC KEY-----"'
@@ -72,8 +72,8 @@ def replace_pem_blocks(path, expected):
             raise RuntimeError("unterminated PEM block in %s" % path)
         end += len(end_marker)
         line_start = text.rfind("\n", 0, start) + 1
-        indent = text[line_start:start]
-        block = cpp_pem_block().replace("\n", "\n" + indent)
+        indent = re.match(r"[ \t]*", text[line_start:start]).group(0)
+        block = indent + cpp_pem_block(prefix).replace("\n", "\n" + indent)
         text = text[:line_start] + block + text[end:]
         cursor = line_start + len(block)
     write(path, text)
@@ -91,7 +91,7 @@ def main():
 
     print("== RSA keys ==")
     handshake = os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "Handshake.cpp")
-    replace_pem_blocks(handshake, 2)
+    replace_pem_blocks(handshake, 2, "serverPublicKeys.emplace_back(")
     patch_exact(handshake, [
         ("0xb25898df208d2603", RSA_FINGERPRINT),
         ("0xd09d1d85de64fd85", RSA_FINGERPRINT),
