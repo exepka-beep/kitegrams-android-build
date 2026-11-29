@@ -1,0 +1,253 @@
+diff --git a/cmd/telesrv-admin/server.go b/cmd/telesrv-admin/server.go
+index 9aedf6c..de697d7 100644
+--- a/cmd/telesrv-admin/server.go
++++ b/cmd/telesrv-admin/server.go
+@@ -155,6 +155,7 @@ func (s *server) routes() http.Handler {
+ 	mux.Handle("POST /api/actions/set-account-avatar", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleSetAccountAvatarAPI)))
+ 	mux.Handle("POST /api/actions/set-account-avatar-video", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleSetAccountAvatarVideoAPI)))
+ 	mux.Handle("POST /api/actions/set-account-login-email", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleSetLoginEmailAPI)))
++	mux.Handle("POST /api/actions/reset-cloud-password", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleResetCloudPasswordAPI)))
+ 	mux.Handle("POST /api/actions/set-account-color", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleSetUserColorAPI)))
+ 	mux.Handle("POST /api/actions/set-account-emoji-status", s.scopedRoute(permissionAccountsManage, http.HandlerFunc(s.handleSetUserEmojiStatusAPI)))
+ 	mux.Handle("POST /api/actions/set-channel-avatar", s.scopedRoute(permissionChannelsManage, http.HandlerFunc(s.handleSetChannelAvatarAPI)))
+@@ -1562,6 +1563,28 @@ func (s *server) handleSetLoginEmailAPI(w http.ResponseWriter, r *http.Request)
+ 	writeCommandResultAPI(w, result, err)
+ }
+ 
++type resetCloudPasswordAPIRequest struct {
++	CommandID      string `json:"command_id"`
++	Reason         string `json:"reason"`
++	Confirm        bool   `json:"confirm"`
++	UserID         int64  `json:"user_id"`
++	RevokeSessions bool   `json:"revoke_sessions"`
++}
++
++func (s *server) handleResetCloudPasswordAPI(w http.ResponseWriter, r *http.Request) {
++	var body resetCloudPasswordAPIRequest
++	if !decodeAction(w, r, &body) {
++		return
++	}
++	req := admin.ResetCloudPasswordRequest{
++		CommandMeta:    s.commandMetaFromAPI(r, body.CommandID, body.Reason, body.Confirm, "reset-cloud-password"),
++		UserID:         body.UserID,
++		RevokeSessions: body.RevokeSessions,
++	}
++	result, err := s.callAdminAPI(r.Context(), "/v1/accounts/reset-cloud-password", req)
++	writeCommandResultAPI(w, result, err)
++}
++
+ type setAccountAvatarAPIRequest struct {
+ 	CommandID string `json:"command_id"`
+ 	Reason    string `json:"reason"`
+diff --git a/cmd/telesrv-admin/web/src/pages/AccountDetailPage.tsx b/cmd/telesrv-admin/web/src/pages/AccountDetailPage.tsx
+index 2e29805..d8506fb 100644
+--- a/cmd/telesrv-admin/web/src/pages/AccountDetailPage.tsx
++++ b/cmd/telesrv-admin/web/src/pages/AccountDetailPage.tsx
+@@ -307,6 +307,22 @@ export function AccountDetailPage({ id, navigate }: { id: number; navigate: Navi
+               </div>
+             </section>
+ 
++            <section className="section-block">
++              <SectionHead title={"Two-Step Verification"} text={"Immediately removes the cloud password and signs the user out everywhere."} />
++              <div className="card-body">
++                <div className="action-stack">
++                  <ActionButton
++                    label={"Reset two-step password"}
++                    icon={<CircleAlert size={15} />}
++                    tone="danger"
++                    path="/api/actions/reset-cloud-password"
++                    payload={() => ({ user_id: account.ID, revoke_sessions: true })}
++                    onDone={load}
++                  />
++                </div>
++              </div>
++            </section>
++
+             <section className="section-block">
+               <SectionHead title={"Profile Color"} />
+               <div className="card-body">
+diff --git a/internal/admin/service.go b/internal/admin/service.go
+index 0491303..1150d84 100644
+--- a/internal/admin/service.go
++++ b/internal/admin/service.go
+@@ -44,6 +44,7 @@ const (
+ 	ActionSetProfile               = "account.set_profile"
+ 	ActionSetPhone                 = "account.set_phone"
+ 	ActionSetLoginEmail            = "account.set_login_email"
++	ActionResetCloudPassword       = "account.reset_cloud_password"
+ 	ActionSetAccountAvatar         = "account.set_avatar"
+ 	ActionSetAccountAvatarVideo    = "account.set_avatar_video"
+ 	ActionSetChannelAvatar         = "channel.set_avatar"
+@@ -258,6 +259,10 @@ type AccountService interface {
+ 	ClearLoginEmail(ctx context.Context, userID int64) error
+ 	// LoginEmail returns a user's current login/signup email, if any.
+ 	LoginEmail(ctx context.Context, userID int64) (string, bool, error)
++	// GetPasswordWithoutRefresh reads 2FA state without rotating the SRP challenge.
++	GetPasswordWithoutRefresh(ctx context.Context, userID int64) (domain.PasswordSettings, error)
++	// ClearCloudPassword removes the 2FA/cloud-password factor (admin recovery).
++	ClearCloudPassword(ctx context.Context, userID int64) error
+ }
+ 
+ // BroadcastService creates and lists system broadcast campaigns (a message
+@@ -1169,6 +1174,14 @@ type SetLoginEmailRequest struct {
+ 	Email  string `json:"email"`
+ }
+ 
++// ResetCloudPasswordRequest removes a user's two-step verification factor.
++// RevokeSessions additionally logs the user out of every device.
++type ResetCloudPasswordRequest struct {
++	CommandMeta
++	UserID         int64 `json:"user_id"`
++	RevokeSessions bool  `json:"revoke_sessions,omitempty"`
++}
++
+ type SetAccountAvatarRequest struct {
+ 	CommandMeta
+ 	UserID   int64  `json:"user_id"`
+@@ -2179,6 +2192,72 @@ func (s *Service) SetLoginEmail(ctx context.Context, req SetLoginEmailRequest) (
+ 	})
+ }
+ 
++// ResetCloudPassword clears a user's two-step verification / cloud password.
++// Unlike the user-facing reset flow, this is immediate and does not wait for a
++// recovery cooldown. The login email is kept; SRP secret, hint and 2FA recovery
++// email are removed. Optionally all active sessions are revoked as well.
++func (s *Service) ResetCloudPassword(ctx context.Context, req ResetCloudPasswordRequest) (CommandResult, error) {
++	if req.UserID <= 0 {
++		return CommandResult{}, fmt.Errorf("user_id is required")
++	}
++	if s == nil || s.users == nil || s.account == nil {
++		return CommandResult{}, fmt.Errorf("admin account dependencies are not configured")
++	}
++	if req.RevokeSessions && (s.auth == nil || s.revoker == nil) {
++		return CommandResult{}, fmt.Errorf("admin auth dependencies are not configured")
++	}
++	return s.runCommand(ctx, req.CommandMeta, ActionResetCloudPassword, req.UserID, domain.Peer{}, req, func() (CommandResult, error) {
++		u, found, err := s.users.AdminUser(ctx, req.UserID)
++		if err != nil {
++			return CommandResult{}, err
++		}
++		if !found {
++			return CommandResult{}, domain.ErrUserNotFound
++		}
++		if u.Bot || domain.IsSystemUserID(u.ID) {
++			return CommandResult{}, fmt.Errorf("cannot reset cloud password for bots or system users")
++		}
++		settings, err := s.account.GetPasswordWithoutRefresh(ctx, req.UserID)
++		if err != nil {
++			return CommandResult{}, err
++		}
++		items := []domain.Authorization(nil)
++		if req.RevokeSessions {
++			items, err = s.auth.ListAuthorizations(ctx, req.UserID)
++			if err != nil {
++				return CommandResult{}, err
++			}
++		}
++		details := map[string]any{
++			"had_cloud_password": settings.HasPassword,
++			"had_recovery_email": settings.RecoveryEmail != "",
++			"revoke_sessions":    req.RevokeSessions,
++		}
++		if req.RevokeSessions {
++			details["session_count"] = len(items)
++		}
++		if req.DryRun {
++			return CommandResult{Message: "cloud password reset validated", Details: details}, nil
++		}
++		if err := s.account.ClearCloudPassword(ctx, req.UserID); err != nil {
++			return CommandResult{Details: details}, err
++		}
++		if req.RevokeSessions {
++			deleted, err := s.auth.ResetAuthorizations(ctx, req.UserID, 0)
++			if err != nil {
++				return CommandResult{Details: details}, err
++			}
++			for _, a := range deleted {
++				if err := s.revoker.RevokeAuthorizationAuthKey(ctx, a.AuthKeyID, req.UserID); err != nil {
++					return CommandResult{Details: details}, err
++				}
++			}
++			details["revoked_sessions"] = len(deleted)
++		}
++		return CommandResult{Message: "cloud password reset", Details: details}, nil
++	})
++}
++
+ // SetAccountAvatar force-sets a user's current profile photo from raw
+ // uploaded image bytes, reusing the same avatar rendition pipeline
+ // (s/a/c sizes) as photos.uploadProfilePhoto.
+diff --git a/internal/adminapi/server.go b/internal/adminapi/server.go
+index b3a8534..57e2e1c 100644
+--- a/internal/adminapi/server.go
++++ b/internal/adminapi/server.go
+@@ -68,6 +68,7 @@ type Service interface {
+ 	SetProfile(ctx context.Context, req admin.SetProfileRequest) (admin.CommandResult, error)
+ 	SetPhone(ctx context.Context, req admin.SetPhoneRequest) (admin.CommandResult, error)
+ 	SetLoginEmail(ctx context.Context, req admin.SetLoginEmailRequest) (admin.CommandResult, error)
++	ResetCloudPassword(ctx context.Context, req admin.ResetCloudPasswordRequest) (admin.CommandResult, error)
+ 	SetAccountAvatar(ctx context.Context, req admin.SetAccountAvatarRequest) (admin.CommandResult, error)
+ 	SetAccountAvatarVideo(ctx context.Context, req admin.SetAccountAvatarVideoRequest) (admin.CommandResult, error)
+ 	ChannelAvatar(ctx context.Context, channelID int64) ([]byte, string, bool, error)
+@@ -231,6 +232,7 @@ func (s *Server) routes() http.Handler {
+ 	mux.HandleFunc("POST /v1/accounts/set-profile", s.authenticated(s.handleSetProfile))
+ 	mux.HandleFunc("POST /v1/accounts/set-phone", s.authenticated(s.handleSetPhone))
+ 	mux.HandleFunc("POST /v1/accounts/set-login-email", s.authenticated(s.handleSetLoginEmail))
++	mux.HandleFunc("POST /v1/accounts/reset-cloud-password", s.authenticated(s.handleResetCloudPassword))
+ 	mux.HandleFunc("POST /v1/accounts/set-avatar", s.authenticated(s.handleSetAccountAvatar))
+ 	mux.HandleFunc("POST /v1/accounts/set-avatar-video", s.authenticated(s.handleSetAccountAvatarVideo))
+ 	mux.HandleFunc("POST /v1/accounts/set-color", s.authenticated(s.handleSetUserColor))
+@@ -568,6 +570,15 @@ func (s *Server) handleSetLoginEmail(w http.ResponseWriter, r *http.Request) {
+ 	writeCommandResult(w, result, err)
+ }
+ 
++func (s *Server) handleResetCloudPassword(w http.ResponseWriter, r *http.Request) {
++	var req admin.ResetCloudPasswordRequest
++	if !decodeJSON(w, r, &req) {
++		return
++	}
++	result, err := s.svc.ResetCloudPassword(r.Context(), req)
++	writeCommandResult(w, result, err)
++}
++
+ func (s *Server) handleSetAccountAvatar(w http.ResponseWriter, r *http.Request) {
+ 	var req admin.SetAccountAvatarRequest
+ 	if !s.decodeAvatarUpload(w, r, &req.FileName, &req.Data, admin.MaxAccountAvatarBytes) {
+diff --git a/internal/app/account/service.go b/internal/app/account/service.go
+index e6c3dcf..2e6d0f8 100644
+--- a/internal/app/account/service.go
++++ b/internal/app/account/service.go
+@@ -343,6 +343,33 @@ func (s *Service) GetPasswordWithoutRefresh(ctx context.Context, userID int64) (
+ 	return normalizePasswordSettings(settings), nil
+ }
+ 
++// ClearCloudPassword removes the 2FA/cloud-password factor for admin recovery.
++// The login email is preserved so the user can still sign in and recover access;
++// all SRP material, the password hint and the 2FA recovery email are cleared.
++func (s *Service) ClearCloudPassword(ctx context.Context, userID int64) error {
++	if s == nil || s.passwords == nil || userID == 0 {
++		return fmt.Errorf("password store not configured")
++	}
++	settings, err := s.GetPasswordWithoutRefresh(ctx, userID)
++	if err != nil {
++		return err
++	}
++	settings.HasPassword = false
++	settings.HasRecovery = false
++	settings.CurrentAlgo = nil
++	settings.SRPB = nil
++	settings.SRPID = 0
++	settings.Hint = ""
++	settings.EmailUnconfirmedPattern = ""
++	settings.RecoveryEmail = ""
++	settings.NewAlgo = domain.PasswordKDFAlgo{}
++	settings.NewSecureAlgo = domain.SecurePasswordKDFAlgo{}
++	settings.PendingResetDate = 0
++	settings.SRPVerifier = nil
++	settings.SRPBSecret = nil
++	return s.passwords.Save(ctx, userID, normalizePasswordSettings(settings))
++}
++
+ // GetPasswordSettings validates the password and returns private 2FA settings.
+ func (s *Service) GetPasswordSettings(ctx context.Context, userID int64, check domain.PasswordCheck) (domain.PrivatePasswordSettings, error) {
+ 	settings, err := s.GetPasswordWithoutRefresh(ctx, userID)
