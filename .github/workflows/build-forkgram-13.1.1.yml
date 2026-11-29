@@ -67,6 +67,10 @@ jobs:
           python3 scripts/rebrand_forkgram.py forkgram
           grep -q '2.26.81.165' forkgram/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
           grep -q '0xa6d55279cf6bbeb5' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q 'serverPublicKeys.emplace_back("-----BEGIN RSA PUBLIC KEY-----' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q '"-----END RSA PUBLIC KEY-----");' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q 'static std::string public_key =' forkgram/TMessagesProj/jni/tgnet/Datacenter.cpp
+          grep -q '"-----END RSA PUBLIC KEY-----";' forkgram/TMessagesProj/jni/tgnet/Datacenter.cpp
           grep -q 'ofBoolean("wallet_available", true)' forkgram/TMessagesProj/src/main/java/org/telegram/messenger/AppGlobalConfig.java
           grep -q 'def appSuffix = ""' forkgram/TMessagesProj_App/build.gradle
           RELEASE_KEYSTORE_FILE="$(pwd)/forkgram/TMessagesProj/config/release.keystore"
