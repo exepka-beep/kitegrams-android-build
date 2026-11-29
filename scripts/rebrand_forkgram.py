@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Patch Forkgram Telegram Android 13.1.1 source into KiteGrams."""
+import base64
+import os
+import re
+import sys
+import textwrap
+
+ROOT = sys.argv[1]
+SERVER_IP = "2.26.81.165"
+SERVER_PORT = "2398"
+RSA_B64 = (
+    "MIIBCgKCAQEA61rNnUMlo4zCZcm2UXgH/b6sidE4Vl8rYfq20X95UZmOVam9oShO"
+    "QlEx6rX1jnwrXCooBjWQmPQGbejx9PBSuGk9M2q+gsmhw/mWizbaltr7pQMv3a1s"
+    "OIhZPG6enestT5wyiVxi46+dhTjTUABYgA7Vw+Ys8pRnrm9qbd2GwPyjYdsy5Rhj"
+    "5a+wIf8rHSBG46Oyi9zB7fCi5qv1QEqfjbvK7nE0U+qcX70hJUm6hKduG+t6e0Cu"
+    "sBXA+ODsbp4TlcJN9m7PZ5lxzvIeC/4vX8JO+uJYdf02GewQ0Qxo+8r9ZwwJ2xd2"
+    "ib1iERuTq+mRKsyWyAfTV1CJLLx2NrDzOwIDAQAB"
+)
+RSA_FINGERPRINT = "0xa6d55279cf6bbeb5"
+
+
+def read(path):
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def patch_exact(path, pairs):
+    text = read(path)
+    for old, new in pairs:
+        count = text.count(old)
+        if count != 1:
+            raise RuntimeError("expected 1 occurrence, got %d in %s: %r" % (count, path, old[:80]))
+        text = text.replace(old, new, 1)
+    write(path, text)
+    print("  patched %s" % os.path.relpath(path, ROOT))
+
+
+def patch_regex(path, pattern, repl, expected):
+    text = read(path)
+    text, count = re.subn(pattern, repl, text)
+    if count != expected:
+        raise RuntimeError("expected %d replacements, got %d in %s" % (expected, count, path))
+    write(path, text)
+    print("  patched %s (%d)" % (os.path.relpath(path, ROOT), count))
+
+
+def cpp_pem_block():
+    lines = ['"-----BEGIN RSA PUBLIC KEY-----\\n"']
+    for chunk in textwrap.wrap(RSA_B64, 64):
+        lines.append('"%s\\n"' % chunk)
+    lines.append('"-----END RSA PUBLIC KEY-----"')
+    return "\n".join(lines)
+
+
+def replace_pem_blocks(path, expected):
+    text = read(path)
+    marker = '"-----BEGIN RSA PUBLIC KEY-----\\n"'
+    end_marker = '"-----END RSA PUBLIC KEY-----"'
+    cursor = 0
+    for _ in range(expected):
+        start = text.find(marker, cursor)
+        if start < 0:
+            raise RuntimeError("PEM block not found in %s" % path)
+        end = text.find(end_marker, start)
+        if end < 0:
+            raise RuntimeError("unterminated PEM block in %s" % path)
+        end += len(end_marker)
+        line_start = text.rfind("\n", 0, start) + 1
+        indent = text[line_start:start]
+        block = cpp_pem_block().replace("\n", "\n" + indent)
+        text = text[:line_start] + block + text[end:]
+        cursor = line_start + len(block)
+    write(path, text)
+    print("  patched %s (%d PEM blocks)" % (os.path.relpath(path, ROOT), expected))
+
+
+def main():
+    print("== datacenter addresses ==")
+    patch_regex(
+        os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "ConnectionsManager.cpp"),
+        r'addAddressAndPort\("[^"]+", 443,',
+        'addAddressAndPort("%s", %s,' % (SERVER_IP, SERVER_PORT),
+        17,
+    )
+
+    print("== RSA keys ==")
+    handshake = os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "Handshake.cpp")
+    replace_pem_blocks(handshake, 2)
+    patch_exact(handshake, [
+        ("0xb25898df208d2603", RSA_FINGERPRINT),
+        ("0xd09d1d85de64fd85", RSA_FINGERPRINT),
+    ])
+    replace_pem_blocks(
+        os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "Datacenter.cpp"),
+        1,
+    )
+
+    print("== branding ==")
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj", "src", "main", "res", "values", "strings.xml"),
+        [
+            ('<string name="AppName">Fork Client</string>', '<string name="AppName">KiteGrams</string>'),
+            ('<string name="AppNameBeta">Fork Client</string>', '<string name="AppNameBeta">KiteGrams</string>'),
+            ('<string name="AppNameFdroid">Forkgram</string>', '<string name="AppNameFdroid">KiteGrams</string>'),
+        ],
+    )
+
+    print("== package ==")
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj_App", "build.gradle"),
+        [
+            ('applicationId = "org.forkclient.messenger"', 'applicationId = "com.kitegrams.messenger"'),
+            ('applicationId = "org.forkgram.messenger"', 'applicationId = "com.kitegrams.messenger"'),
+            ('applicationId "org.forkclient.messenger.test"', 'applicationId "com.kitegrams.messenger.test"'),
+            ('def appSuffix = fdroid ? "" : ".beta"', 'def appSuffix = ""'),
+        ],
+    )
+
+    print("== wallet visibility ==")
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj", "src", "main", "java", "org", "telegram", "messenger", "AppGlobalConfig.java"),
+        [
+            ('ofBoolean("wallet_available", BuildVars.DEBUG_VERSION)', 'ofBoolean("wallet_available", true)'),
+        ],
+    )
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj", "src", "main", "java", "org", "telegram", "ui", "SettingsActivity.java"),
+        [
+            (
+                'final boolean walletAbove = getConnectionsManager().getCurrentTime() - 1791538462 < 4 * 7 * 24 * 60 * 60;',
+                'final boolean walletAbove = true;',
+            ),
+        ],
+    )
+
+    print("== build config ==")
+    patch_exact(
+        os.path.join(ROOT, "gradle.properties"),
+        [
+            ("APP_VERSION_CODE=7237", "APP_VERSION_CODE=7239"),
+            ("APP_ID=0", "APP_ID=3893395"),
+            ("APP_HASH=0", "APP_HASH=e2adbe11ee0f092ced6043c4e051fdda"),
+            (
+                "RELEASE_KEY_PASSWORD=android\nRELEASE_KEY_ALIAS=androidkey\nRELEASE_STORE_PASSWORD=android\n",
+                "RELEASE_KEYSTORE_FILE=TMessagesProj/config/release.keystore\n"
+                "RELEASE_KEY_PASSWORD=XtreegramStore2026\n"
+                "RELEASE_KEY_ALIAS=xtreegramkey\n"
+                "RELEASE_STORE_PASSWORD=XtreegramStore2026\n",
+            ),
+        ],
+    )
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj", "src", "main", "java", "org", "telegram", "messenger", "BuildVars.java"),
+        [
+            ("public static boolean SUPPORTS_PASSKEYS = true;", "public static boolean SUPPORTS_PASSKEYS = false;"),
+        ],
+    )
+
+    print("OK: Forkgram source patched for KiteGrams")
+
+
+if __name__ == "__main__":
+    main()

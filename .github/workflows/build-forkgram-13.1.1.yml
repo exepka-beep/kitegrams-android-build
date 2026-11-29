@@ -1,0 +1,114 @@
+name: Build KiteGrams 13.1.1 (Forkgram source)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      FORKGRAM_REPO: forkgram/TelegramAndroid
+      FORKGRAM_REF: '13.1.1.0'
+      APP_VERSION_NAME: '13.1.1-forkgram'
+      EXPECTED_CERT_SHA256: 'B4B104637C6C1BC3BE465239DA25E7BBB35D725DE928EAC97EF0A24FE608C91E'
+
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+        with:
+          path: kgbuild
+
+      - name: Checkout Forkgram with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.FORKGRAM_REPO }}
+          ref: ${{ env.FORKGRAM_REF }}
+          path: kgbuild/forkgram
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK components
+        run: |
+          set -euxo pipefail
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMAN" --licenses > /dev/null
+          "$SDKMAN" --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+
+      - name: Patch Forkgram source
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          python3 scripts/rebrand_forkgram.py forkgram
+          grep -q '2.26.81.165' forkgram/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+          grep -q '0xa6d55279cf6bbeb5' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q 'ofBoolean("wallet_available", true)' forkgram/TMessagesProj/src/main/java/org/telegram/messenger/AppGlobalConfig.java
+          grep -q 'def appSuffix = ""' forkgram/TMessagesProj_App/build.gradle
+          RELEASE_KEYSTORE_FILE="$(pwd)/forkgram/TMessagesProj/config/release.keystore"
+          sed -i "s|^RELEASE_KEYSTORE_FILE=.*|RELEASE_KEYSTORE_FILE=$RELEASE_KEYSTORE_FILE|" forkgram/gradle.properties
+          sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g|' forkgram/gradle.properties
+          echo "sdk.dir=$ANDROID_HOME" > forkgram/local.properties
+
+      - name: Install signing keystore
+        working-directory: kgbuild
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euxo pipefail
+          test -n "$KEYSTORE_B64"
+          mkdir -p forkgram/TMessagesProj/config
+          printf '%s' "$KEYSTORE_B64" | base64 -d > forkgram/TMessagesProj/config/release.keystore
+
+      - name: Build release APK
+        working-directory: kgbuild/forkgram
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
+        run: |
+          set -euxo pipefail
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatRelease --console=plain --no-daemon --max-workers=2
+
+      - name: Verify and publish
+        working-directory: kgbuild
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_NAME: KiteGrams-${{ env.APP_VERSION_NAME }}.apk
+          TAG: v${{ env.APP_VERSION_NAME }}-build${{ github.run_number }}
+        run: |
+          set -euxo pipefail
+          APK="forkgram/TMessagesProj_App/build/outputs/apk/afat/release/app.apk"
+          test -f "$APK"
+          BT="$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")"
+          "$BT/aapt" dump badging "$APK" | head -3
+          "$BT/aapt" dump badging "$APK" | grep -q "versionCode='72390'"
+          "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/kg-cert.txt
+          SHA="$(grep -m1 -i 'certificate SHA-256 digest' /tmp/kg-cert.txt | awk '{print $NF}')"
+          NORM="$(echo "$SHA" | tr -d ': ' | tr 'A-Z' 'a-z')"
+          WANT="$(echo "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-Z' 'a-z')"
+          [[ "$NORM" == "$WANT" ]] || { echo "FAIL: wrong signing certificate" >&2; exit 1; }
+          mkdir -p out
+          cp "$APK" "out/$APK_NAME"
+          cd out
+          sha256sum "$APK_NAME" | tee SHA256SUMS.txt
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "KiteGrams $APP_VERSION_NAME (Forkgram 13.1.1 source)" \
+            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding and Wallet/Money enabled." \
+            "$APK_NAME" "SHA256SUMS.txt"
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KiteGrams-13.1.1-forkgram-build${{ github.run_number }}
+          path: kgbuild/out
+          if-no-files-found: warn
