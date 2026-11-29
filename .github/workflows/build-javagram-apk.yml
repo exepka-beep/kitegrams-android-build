@@ -37,7 +37,7 @@ jobs:
       APKTOOL_VERSION: '2.11.1'
       UPSTREAM_APK_SHA256: '66ab99cef15849879b94e8804d0b36ef97ffa64a2eddd60bc20700569c74fa01'
       APP_PACKAGE: com.kitegrams.messenger
-      APP_VERSION_NAME: '13.1.1'
+      APP_VERSION_NAME: '13.1.1-wallet1'
       APP_SERVER_HOST: '2.26.81.165'
       EXPECTED_CERT_SHA256: 'B4:B1:04:63:7C:6C:1B:C3:BE:46:52:39:DA:25:E7:BB:B3:5D:72:5D:E9:28:EA:C9:7E:F0:A2:4F:E6:08:C9:1E'
 
@@ -73,6 +73,24 @@ jobs:
           set -euxo pipefail
           cd "$WORK"
           python3 "$GITHUB_WORKSPACE/scripts/rebrand_javagram.py" decoded
+
+      - name: Verify Wallet section is enabled
+        run: |
+          set -euxo pipefail
+          cd "$WORK"
+          python3 - <<'PY'
+          cfg = open('decoded/smali/org/telegram/messenger/AppGlobalConfig.smali', encoding='utf-8').read()
+          start = cfg.find('    const-string/jumbo v0, "wallet_available"\n')
+          end = cfg.find('\n    iput-object v0, p0, Lorg/telegram/messenger/AppGlobalConfig;->walletAvailable:', start)
+          assert start >= 0 and end > start
+          assert 'const/4 v2, 0x1' in cfg[start:end]
+          s = open('decoded/smali_classes3/org/telegram/ui/t91.smali', encoding='utf-8').read()
+          assert 'if-eqz v10, :cond_12' not in s
+          assert 'if-eqz v2, :cond_16' not in s
+          y = open('decoded/apktool.yml', encoding='utf-8').read()
+          assert 'versionCode: 72381' in y
+          print('  Wallet row + version bump verified')
+          PY
 
       - name: Rebuild the unsigned APK
         run: |
@@ -203,6 +221,6 @@ jobs:
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "KiteGrams $APP_VERSION_NAME (JavaGram base) build${{ github.run_number }}" \
-            --notes "База: JavaGram v2.26-javagram (Telegram Android 13.1.1). Сервер: $APP_SERVER_HOST:2398. Встроенный RSA-ключ заменён на ключ KiteGrams. Подписан ключом KiteGrams." \
+            --notes "База: JavaGram v2.26-javagram (Telegram Android 13.1.1). Сервер: $APP_SERVER_HOST:2398. Встроенный RSA-ключ заменён на ключ KiteGrams. Раздел Money/Wallet принудительно включён в Настройках. Подписан ключом KiteGrams." \
             "$APK_NAME" "SHA256SUMS.txt"
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_OUTPUT"

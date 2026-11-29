@@ -166,6 +166,84 @@ def patch_wallet_resolve_cache():
     print(f"  wallet address resolve cache bypassed x{changed} ({os.path.relpath(path, ROOT)})")
 
 
+def patch_wallet_visibility():
+    """Force the Wallet/Money section to be visible on our server.
+
+    JavaGram hides the wallet row behind AppGlobalConfig.walletAvailable.
+    Our MTProto server does not publish wallet_available in help.getConfig,
+    so the release build falls back to BuildVars.DEBUG_VERSION = false and
+    the row disappears. Make the default true, ignore the flag at the two
+    settings-row gates, and force the wallet screen's own availability flag.
+    """
+    # 1) Default wallet_available=true for release builds.
+    path = os.path.join(ROOT, "smali", "org", "telegram", "messenger", "AppGlobalConfig.smali")
+    if not os.path.isfile(path):
+        raise RuntimeError(f"AppGlobalConfig smali not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    start = text.find('    const-string/jumbo v0, "wallet_available"\n')
+    if start < 0:
+        raise RuntimeError("wallet_available config key not found")
+    end = text.find("\n    iput-object v0, p0, Lorg/telegram/messenger/AppGlobalConfig;->walletAvailable:", start)
+    if end < 0:
+        raise RuntimeError("walletAvailable field assignment not found")
+    block = text[start:end]
+    old_default = "    sget-boolean v2, Lorg/telegram/messenger/BuildVars;->DEBUG_VERSION:Z\n"
+    if block.count(old_default) != 1:
+        raise RuntimeError("wallet_available default branch not unique")
+    block = block.replace(old_default, "    const/4 v2, 0x1\n", 1)
+    text = text[:start] + block + text[end:]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    print(f"  wallet_available default forced true ({os.path.relpath(path, ROOT)})")
+
+    # 2) Settings rows: bypass both config checks. The client's own time gate
+    #    stays intact, so exactly one Wallet row is added.
+    settings = os.path.join(ROOT, "smali_classes3", "org", "telegram", "ui", "t91.smali")
+    if not os.path.isfile(settings):
+        raise RuntimeError(f"settings smali not found: {settings}")
+    with open(settings, "r", encoding="utf-8") as f:
+        text = f.read()
+    for old_branch in ("    if-eqz v10, :cond_12\n", "    if-eqz v2, :cond_16\n"):
+        if text.count(old_branch) != 1:
+            raise RuntimeError(f"settings wallet branch not unique: {old_branch!r}")
+        text = text.replace(old_branch, "    nop\n", 1)
+    with open(settings, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    print(f"  settings Wallet row forced visible ({os.path.relpath(settings, ROOT)})")
+
+    # 3) Wallet screen: force its internal availability flag true.
+    screen = os.path.join(ROOT, "smali_classes4", "org", "telegram", "ui", "Wallet", "z2.smali")
+    if os.path.isfile(screen):
+        with open(screen, "r", encoding="utf-8") as f:
+            text = f.read()
+        old_branch = "    if-eqz v11, :cond_1\n"
+        if text.count(old_branch) != 1:
+            raise RuntimeError("wallet screen availability branch not unique")
+        text = text.replace(old_branch, "    nop\n", 1)
+        with open(screen, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        print(f"  wallet screen availability forced true ({os.path.relpath(screen, ROOT)})")
+
+
+def bump_apk_version():
+    """Increase versionCode so the new APK installs over the previous one."""
+    path = os.path.join(ROOT, "apktool.yml")
+    if not os.path.isfile(path):
+        raise RuntimeError(f"apktool.yml not found: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    match = re.search(r"(?m)^(  versionCode: )(\d+)$", text)
+    if not match:
+        raise RuntimeError("versionCode not found in apktool.yml")
+    old = int(match.group(2))
+    new = old + 1
+    text = text[:match.start(2)] + str(new) + text[match.end(2):]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    print(f"  versionCode {old} -> {new} ({os.path.relpath(path, ROOT)})")
+
+
 def main():
     cm = os.path.join(ROOT, "smali_classes3", "org", "telegram", "tgnet", "ConnectionsManager.smali")
     print("== server address in smali ==")
@@ -209,6 +287,12 @@ def main():
 
     print("== wallet recipient resolution ==")
     patch_wallet_resolve_cache()
+
+    print("== wallet visibility ==")
+    patch_wallet_visibility()
+
+    print("== version bump ==")
+    bump_apk_version()
 
     print("== localization binaries (same-length only) ==")
     assets = os.path.join(ROOT, "assets")
