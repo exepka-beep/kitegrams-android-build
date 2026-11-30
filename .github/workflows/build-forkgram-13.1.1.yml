@@ -78,6 +78,17 @@ jobs:
           sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g|' forkgram/gradle.properties
           echo "sdk.dir=$ANDROID_HOME" > forkgram/local.properties
 
+      - name: Give custodial wallets a device-local recovery phrase
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The wallet is created by the server, so no recovery phrase exists to
+          # export and wallet.exportSecretPhrase can only answer
+          # WALLET_BACKUP_NOT_ENABLED -- every Send died on "Неизвестная ошибка".
+          python3 scripts/patch_wallet_phrase.py forkgram
+          grep -q 'generateLocalPhrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+          grep -q 'device-local phrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+
       - name: Install signing keystore
         working-directory: kgbuild
         env:
