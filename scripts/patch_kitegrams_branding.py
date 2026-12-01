@@ -179,6 +179,31 @@ def patch_headers(root: pathlib.Path) -> None:
     print("  renamed Fork section headers to KiteGrams")
 
 
+def patch_code(root: pathlib.Path) -> None:
+    code_root = root / "TMessagesProj" / "src" / "main" / "java"
+    changed = 0
+    for path in sorted(code_root.rglob("*")):
+        if path.suffix not in (".java", ".kt"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        original = text
+        text = text.replace("Fork Client", "KiteGrams")
+        text = text.replace("Forkgram", "KiteGrams")
+        if text != original:
+            write(path, text)
+            changed += 1
+    leftovers = []
+    for path in sorted(code_root.rglob("*")):
+        if path.suffix not in (".java", ".kt"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "Fork Client" in text or "Forkgram" in text:
+            leftovers.append(str(path.relative_to(root)))
+    if leftovers:
+        raise SystemExit("leftover Fork branding in code: " + ", ".join(leftovers))
+    print(f"  rebranded {changed} Java/Kotlin source files")
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print("usage: patch_kitegrams_branding.py <source-dir> <assets-dir>", file=sys.stderr)
@@ -191,6 +216,7 @@ def main() -> int:
     patch_adaptive_icons(root)
     patch_strings(root)
     patch_headers(root)
+    patch_code(root)
     print("OK: KiteGrams branding applied")
     return 0
 
