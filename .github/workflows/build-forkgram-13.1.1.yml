@@ -78,6 +78,18 @@ jobs:
           sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g|' forkgram/gradle.properties
           echo "sdk.dir=$ANDROID_HOME" > forkgram/local.properties
 
+      - name: Apply full KiteGrams branding
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The initial rebrand only touched default English strings, so Russian
+          # devices still showed "Fork Client" and the "Fork" section header.
+          python3 scripts/patch_kitegrams_branding.py forkgram assets/kitegrams
+          grep -q '<string name="AppName">KiteGrams</string>' forkgram/TMessagesProj/src/main/res/values-ru/strings.xml
+          grep -q 'UItem.asHeader("KiteGrams")' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+          grep -q 'headerCell.setText("KiteGrams")' forkgram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+          grep -q 'kitegrams_background' forkgram/TMessagesProj/src/main/res/mipmap-anydpi-v26/icon_01_launcher.xml
+
       - name: Give custodial wallets a device-local recovery phrase
         working-directory: kgbuild
         run: |
