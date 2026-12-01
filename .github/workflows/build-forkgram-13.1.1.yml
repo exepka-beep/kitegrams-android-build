@@ -89,6 +89,16 @@ jobs:
           grep -q 'generateLocalPhrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
           grep -q 'device-local phrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
 
+      - name: Send ledger envelopes from the wallet screen
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The device-local phrase lets the send flow reach wallet.sendTransfer,
+          # but telesrv debits its own ledger and expects a version-2 JSON
+          # envelope rather than the signed TON BOC stock Telegram prepares.
+          python3 scripts/patch_wallet_ledger_envelope.py forkgram
+          grep -q 'KiteGrams: custodial ledger send' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+
       - name: Install signing keystore
         working-directory: kgbuild
         env:
