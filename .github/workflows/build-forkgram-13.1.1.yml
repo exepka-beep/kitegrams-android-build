@@ -13,7 +13,7 @@ jobs:
     env:
       FORKGRAM_REPO: forkgram/TelegramAndroid
       FORKGRAM_REF: '13.1.1.0'
-      APP_VERSION_NAME: '13.1.1-forkgram'
+      APP_VERSION_NAME: '13.1.1-snow'
       EXPECTED_CERT_SHA256: 'B4B104637C6C1BC3BE465239DA25E7BBB35D725DE928EAC97EF0A24FE608C91E'
 
     steps:
@@ -111,6 +111,20 @@ jobs:
           python3 scripts/patch_wallet_ledger_envelope.py forkgram
           grep -q 'KiteGrams: custodial ledger send' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
 
+      - name: Add the snowfall overlay
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # Снегопад: четыре класса и иконка в дерево, плюс строка в настройках.
+          # Скрипт падает, если якорь не найден ровно один раз — молчаливая
+          # «не пропатченная» сборка стоила бы сорока минут прогона.
+          python3 scripts/patch_snowfall.py forkgram
+          test -f forkgram/TMessagesProj/src/main/java/org/telegram/ui/Components/SnowfallView.java
+          test -f forkgram/TMessagesProj/src/main/res/drawable/ic_snowfall.xml
+          grep -q 'snowfallView = new SnowfallView(this);' forkgram/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+          grep -q 'R.drawable.ic_snowfall' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+          grep -q 'new SnowfallSettingsActivity()' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+
       - name: Install signing keystore
         working-directory: kgbuild
         env:
@@ -157,7 +171,7 @@ jobs:
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "KiteGrams $APP_VERSION_NAME (Forkgram 13.1.1 source)" \
-            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding and Wallet/Money enabled." \
+            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding, Wallet/Money and the snowfall overlay (Settings -> Snowflakes: size, speed, density, wind)." \
             "$APK_NAME" "SHA256SUMS.txt"
 
       - name: Upload artifact

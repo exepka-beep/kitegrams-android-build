@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- KiteGrams: иконка строки «Снежинки» в настройках. Белая, как остальные
+     иконки строк: SettingCell не тонирует drawable, а рисует его как есть
+     поверх цветного квадрата. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12.00,12.00 L21.30,12.00 M17.77,12.00 L19.72,10.58 M17.77,12.00 L19.72,13.42 M12.00,12.00 L16.65,20.05 M14.88,16.99 L17.09,17.98 M14.88,16.99 L14.63,19.40 M12.00,12.00 L7.35,20.05 M9.12,16.99 L9.37,19.40 M9.12,16.99 L6.91,17.98 M12.00,12.00 L2.70,12.00 M6.23,12.00 L4.28,13.42 M6.23,12.00 L4.28,10.58 M12.00,12.00 L7.35,3.95 M9.12,7.01 L6.91,6.02 M9.12,7.01 L9.37,4.60 M12.00,12.00 L16.65,3.95 M14.88,7.01 L14.63,4.60 M14.88,7.01 L17.09,6.02"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round" />
+</vector>
