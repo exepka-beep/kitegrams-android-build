@@ -89,6 +89,80 @@ def main():
         17,
     )
 
+    print("== hostname resolution for datacenter addresses ==")
+    # tgnet resolves hostnames only for WebSocket/proxy connections. The plain
+    # TCP path calls inet_pton() on the address and closes the socket with
+    # "bad ipv4 xerogram.me" when it is a domain -- the client then retries
+    # forever and login hangs. Resolve the hostname here with getaddrinfo().
+    old_socket_branch = (
+        '        if (ipv6) {\n'
+        '            socketAddress6.sin6_family = AF_INET6;\n'
+        '            socketAddress6.sin6_port = htons(port);\n'
+        '            if (inet_pton(AF_INET6, address.c_str(), &socketAddress6.sin6_addr.s6_addr) != 1) {\n'
+        '                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv6 %s", this, address.c_str());\n'
+        '                closeSocket(1, -1);\n'
+        '                return;\n'
+        '            }\n'
+        '        } else {\n'
+        '            socketAddress.sin_family = AF_INET;\n'
+        '            socketAddress.sin_port = htons(port);\n'
+        '            if (inet_pton(AF_INET, address.c_str(), &socketAddress.sin_addr.s_addr) != 1) {\n'
+        '                if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv4 %s", this, address.c_str());\n'
+        '                closeSocket(1, -1);\n'
+        '                return;\n'
+        '            }\n'
+        '        }\n'
+    )
+    new_socket_branch = (
+        '        if (ipv6) {\n'
+        '            socketAddress6.sin6_family = AF_INET6;\n'
+        '            socketAddress6.sin6_port = htons(port);\n'
+        '            if (inet_pton(AF_INET6, address.c_str(), &socketAddress6.sin6_addr.s6_addr) != 1) {\n'
+        '                struct addrinfo xerogramHints;\n'
+        '                memset(&xerogramHints, 0, sizeof(xerogramHints));\n'
+        '                xerogramHints.ai_family = AF_INET6;\n'
+        '                xerogramHints.ai_socktype = SOCK_STREAM;\n'
+        '                struct addrinfo *xerogramResolved = nullptr;\n'
+        '                if (getaddrinfo(address.c_str(), nullptr, &xerogramHints, &xerogramResolved) == 0 && xerogramResolved != nullptr) {\n'
+        '                    socketAddress6.sin6_addr = ((struct sockaddr_in6 *) xerogramResolved->ai_addr)->sin6_addr;\n'
+        '                    freeaddrinfo(xerogramResolved);\n'
+        '                } else {\n'
+        '                    if (xerogramResolved != nullptr) {\n'
+        '                        freeaddrinfo(xerogramResolved);\n'
+        '                    }\n'
+        '                    if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv6 %s", this, address.c_str());\n'
+        '                    closeSocket(1, -1);\n'
+        '                    return;\n'
+        '                }\n'
+        '            }\n'
+        '        } else {\n'
+        '            socketAddress.sin_family = AF_INET;\n'
+        '            socketAddress.sin_port = htons(port);\n'
+        '            if (inet_pton(AF_INET, address.c_str(), &socketAddress.sin_addr.s_addr) != 1) {\n'
+        '                struct addrinfo xerogramHints;\n'
+        '                memset(&xerogramHints, 0, sizeof(xerogramHints));\n'
+        '                xerogramHints.ai_family = AF_INET;\n'
+        '                xerogramHints.ai_socktype = SOCK_STREAM;\n'
+        '                struct addrinfo *xerogramResolved = nullptr;\n'
+        '                if (getaddrinfo(address.c_str(), nullptr, &xerogramHints, &xerogramResolved) == 0 && xerogramResolved != nullptr) {\n'
+        '                    socketAddress.sin_addr.s_addr = ((struct sockaddr_in *) xerogramResolved->ai_addr)->sin_addr.s_addr;\n'
+        '                    freeaddrinfo(xerogramResolved);\n'
+        '                } else {\n'
+        '                    if (xerogramResolved != nullptr) {\n'
+        '                        freeaddrinfo(xerogramResolved);\n'
+        '                    }\n'
+        '                    if (LOGS_ENABLED) DEBUG_E("connection(%p) bad ipv4 %s", this, address.c_str());\n'
+        '                    closeSocket(1, -1);\n'
+        '                    return;\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+    )
+    patch_exact(
+        os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "ConnectionSocket.cpp"),
+        [(old_socket_branch, new_socket_branch)],
+    )
+
     print("== RSA keys ==")
     handshake = os.path.join(ROOT, "TMessagesProj", "jni", "tgnet", "Handshake.cpp")
     replace_pem_blocks(handshake, 2, "serverPublicKeys.emplace_back(")
