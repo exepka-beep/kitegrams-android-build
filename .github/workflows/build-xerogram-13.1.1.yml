@@ -1,0 +1,183 @@
+name: Build XeroGram 13.1.1 (Forkgram source)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      FORKGRAM_REPO: forkgram/TelegramAndroid
+      FORKGRAM_REF: '13.1.1.0'
+      APP_VERSION_NAME: '13.1.1-snow'
+      EXPECTED_CERT_SHA256: 'B4B104637C6C1BC3BE465239DA25E7BBB35D725DE928EAC97EF0A24FE608C91E'
+
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+        with:
+          path: kgbuild
+
+      - name: Checkout Forkgram with submodules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.FORKGRAM_REPO }}
+          ref: ${{ env.FORKGRAM_REF }}
+          path: kgbuild/forkgram
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install native build tools
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y cmake golang gperf meson nasm ninja-build pkg-config wget yasm
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          fi
+          source "$HOME/.cargo/env"
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          rustup toolchain install 1.96.1 -c rustfmt -c clippy
+          rustup target add --toolchain 1.96.1 aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - name: Install Android SDK components
+        run: |
+          set -euxo pipefail
+          SDKMAN="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$SDKMAN" --licenses > /dev/null
+          set -o pipefail
+          "$SDKMAN" --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+
+      - name: Patch Forkgram source
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          python3 scripts/rebrand_xerogram.py forkgram
+          grep -q '2.27.42.157' forkgram/TMessagesProj/jni/tgnet/ConnectionsManager.cpp
+          grep -q '0xd469c4fcc36d8d32' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q 'serverPublicKeys.emplace_back("-----BEGIN RSA PUBLIC KEY-----' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q '"-----END RSA PUBLIC KEY-----");' forkgram/TMessagesProj/jni/tgnet/Handshake.cpp
+          grep -q 'static std::string public_key =' forkgram/TMessagesProj/jni/tgnet/Datacenter.cpp
+          grep -q '"-----END RSA PUBLIC KEY-----";' forkgram/TMessagesProj/jni/tgnet/Datacenter.cpp
+          grep -q 'ofBoolean("wallet_available", true)' forkgram/TMessagesProj/src/main/java/org/telegram/messenger/AppGlobalConfig.java
+          grep -q 'def appSuffix = ""' forkgram/TMessagesProj_App/build.gradle
+          RELEASE_KEYSTORE_FILE="$(pwd)/forkgram/TMessagesProj/config/release.keystore"
+          sed -i "s|^RELEASE_KEYSTORE_FILE=.*|RELEASE_KEYSTORE_FILE=$RELEASE_KEYSTORE_FILE|" forkgram/gradle.properties
+          sed -i 's|^org.gradle.jvmargs=.*|org.gradle.jvmargs=-Xmx5g -XX:MaxMetaspaceSize=1g|' forkgram/gradle.properties
+          echo "sdk.dir=$ANDROID_HOME" > forkgram/local.properties
+
+      - name: Apply full XeroGram branding
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The initial rebrand only touched default English strings, so Russian
+          # devices still showed "Fork Client" and the "Fork" section header.
+          python3 scripts/patch_xerogram_branding.py forkgram assets/xerogram
+          grep -q '<string name="AppName">XeroGram</string>' forkgram/TMessagesProj/src/main/res/values-ru/strings.xml
+          grep -q 'UItem.asHeader("XeroGram")' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+          grep -q 'headerCell.setText("XeroGram")' forkgram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java
+          grep -q 'xerogram_background' forkgram/TMessagesProj/src/main/res/mipmap-anydpi-v26/icon_01_launcher.xml
+
+      - name: Give custodial wallets a device-local recovery phrase
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The wallet is created by the server, so no recovery phrase exists to
+          # export and wallet.exportSecretPhrase can only answer
+          # WALLET_BACKUP_NOT_ENABLED -- every Send died on "Неизвестная ошибка".
+          python3 scripts/patch_wallet_phrase.py forkgram
+          grep -q 'generateLocalPhrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+          grep -q 'device-local phrase' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+
+      - name: Send ledger envelopes from the wallet screen
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # The device-local phrase lets the send flow reach wallet.sendTransfer,
+          # but telesrv debits its own ledger and expects a version-2 JSON
+          # envelope rather than the signed TON BOC stock Telegram prepares.
+          python3 scripts/patch_wallet_ledger_envelope.py forkgram
+          grep -q 'custodial ledger send' forkgram/TMessagesProj/src/main/java/org/telegram/ui/Wallet/GramWallet.java
+
+      - name: Add the snowfall overlay
+        working-directory: kgbuild
+        run: |
+          set -euxo pipefail
+          # Снегопад: четыре класса и иконка в дерево, плюс строка в настройках.
+          # Скрипт падает, если якорь не найден ровно один раз — молчаливая
+          # «не пропатченная» сборка стоила бы сорока минут прогона.
+          python3 scripts/patch_snowfall.py forkgram
+          test -f forkgram/TMessagesProj/src/main/java/org/telegram/ui/Components/SnowfallView.java
+          test -f forkgram/TMessagesProj/src/main/res/drawable/ic_snowfall.xml
+          grep -q 'snowfallView = new SnowfallView(this);' forkgram/TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java
+          grep -q 'R.drawable.ic_snowfall' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+          grep -q 'new SnowfallSettingsActivity()' forkgram/TMessagesProj/src/main/java/org/telegram/ui/SettingsActivity.java
+
+      - name: Install signing keystore
+        working-directory: kgbuild
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euxo pipefail
+          test -n "$KEYSTORE_B64"
+          mkdir -p forkgram/TMessagesProj/config
+          printf '%s' "$KEYSTORE_B64" | base64 -d > forkgram/TMessagesProj/config/release.keystore
+
+      - name: Build release APK
+        working-directory: kgbuild/forkgram
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
+        run: |
+          set -euxo pipefail
+          chmod +x gradlew
+          ./gradlew :TMessagesProj_App:assembleAfatRelease --console=plain --no-daemon --max-workers=2
+
+      - name: Verify and publish
+        working-directory: kgbuild
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APK_NAME: XeroGram-${{ env.APP_VERSION_NAME }}.apk
+          TAG: v${{ env.APP_VERSION_NAME }}-build${{ github.run_number }}
+        run: |
+          set -euxo pipefail
+          APK="forkgram/TMessagesProj_App/build/outputs/apk/afat/release/app.apk"
+          test -f "$APK"
+          BT="$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")"
+          "$BT/aapt" dump badging "$APK" | head -3
+          VC="$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\\([0-9]*\\)'.*/\\1/p" | head -1)"
+          echo "versionCode=$VC"
+          case "$VC" in 7239*) ;; *) echo "FAIL: unexpected versionCode $VC" >&2; exit 1;; esac
+          mkdir -p out
+          cp "$APK" "out/$APK_NAME"
+          "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/kg-cert.txt
+          SHA="$(grep -m1 -i 'certificate SHA-256 digest' /tmp/kg-cert.txt | awk '{print $NF}')"
+          NORM="$(echo "$SHA" | tr -d ': ' | tr 'A-Z' 'a-z')"
+          WANT="$(echo "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-Z' 'a-z')"
+          [[ "$NORM" == "$WANT" ]] || { echo "FAIL: wrong signing certificate" >&2; exit 1; }
+          cd out
+          sha256sum "$APK_NAME" | tee SHA256SUMS.txt
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "XeroGram $APP_VERSION_NAME (Forkgram 13.1.1 source)" \
+            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with XeroGram server, RSA key, branding, Wallet/Money and the snowfall overlay (Settings -> Snowflakes: size, speed, density, wind)." \
+            "$APK_NAME" "SHA256SUMS.txt"
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: XeroGram-13.1.1-forkgram-build${{ github.run_number }}
+          path: kgbuild/out
+          if-no-files-found: warn
