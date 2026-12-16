@@ -7,7 +7,7 @@ import sys
 import textwrap
 
 ROOT = sys.argv[1]
-SERVER_IP = "2.27.42.157"
+SERVER_IP = "xerogram.me"
 SERVER_PORT = "2398"
 RSA_B64 = (
     "MIIBCgKCAQEAsdJ+Oe6HTKGPlDk859JkCmmbMcntLO0GA0GTKQ7WLlkoezegGB6C"
@@ -17,7 +17,7 @@ RSA_B64 = (
     "p6HMVjBfORik+0fyiN0vPA4Bz4fSKestOVQILViYLQojbZqQOfp664TakQFojCEV"
     "Omiz6V5FaBuPwheJPAxmE6fP10jK+nRmAQIDAQAB"
 )
-RSA_FINGERPRINT = "0xd469c4fcc36d8d32"
+RSA_FINGERPRINT = "0x604ebca2ec472b3a"
 
 
 def read(path):
