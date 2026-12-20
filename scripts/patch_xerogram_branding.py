@@ -204,6 +204,43 @@ def patch_code(root: pathlib.Path) -> None:
     print(f"  rebranded {changed} Java/Kotlin source files")
 
 
+def patch_reply_icons(root: pathlib.Path) -> None:
+    base = root / "TMessagesProj/src/main/java/org/telegram"
+    media = base / "messenger/MediaDataController.java"
+    dialog = base / "ui/SelectAnimatedEmojiDialog.java"
+    text = media.read_text(encoding="utf-8")
+    start = text.index("    public void loadReplyIcons() {")
+    end = text.index("    public TLRPC.TL_emojiList restrictedStatusEmojis;", start)
+    body = text[start:end]
+    if "loadReplyIcons(Runnable" in body:
+        return
+    body = body.replace("public void loadReplyIcons() {", """public void loadReplyIcons() {
+        loadReplyIcons(null);
+    }
+
+    public void loadReplyIcons(Runnable refreshed) {""")
+    body = body.replace("if (emojiList == null ||", "if (emojiList == null || emojiList.document_id.isEmpty() ||")
+    body = body.replace("if (emojiList != null) {", "if (emojiList != null && !emojiList.document_id.isEmpty()) {")
+    body = body.replace("                    editor.apply();", """                    editor.apply();
+                    if (refreshed != null) refreshed.run();
+                } else if (response instanceof TLRPC.TL_emojiListNotModified) {
+                    preferences.edit().putLong("replyicons_last_check", System.currentTimeMillis()).apply();""")
+    ui = dialog.read_text(encoding="utf-8")
+    anchor = "        isAttached = true;"+chr(10)+"        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.featuredEmojiDidLoad);"
+    if ui.count(anchor) != 1 or "refreshed.run()" not in body or "emojiList.document_id.isEmpty()" not in body:
+        raise RuntimeError("Unexpected Forkgram reply icon implementation")
+    extra = """
+        if (type == TYPE_SET_REPLY_ICON || type == TYPE_SET_REPLY_ICON_BOTTOM) {
+            MediaDataController controller = MediaDataController.getInstance(currentAccount);
+            controller.loadReplyIcons(() -> {
+                if (isAttached) updateRows(false, false);
+            });
+            updateRows(false, false);
+        }"""
+    media.write_text(text[:start] + body + text[end:], encoding="utf-8")
+    dialog.write_text(ui.replace(anchor, anchor + extra), encoding="utf-8")
+
+
 def main() -> int:
     if len(sys.argv) != 3:
         print("usage: patch_xerogram_branding.py <source-dir> <assets-dir>", file=sys.stderr)
@@ -217,6 +254,7 @@ def main() -> int:
     patch_strings(root)
     patch_headers(root)
     patch_code(root)
+    patch_reply_icons(root)
     print("OK: XeroGram branding applied")
     return 0
 
