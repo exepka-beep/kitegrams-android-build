@@ -33,10 +33,9 @@ patch(root / "tgnet/tl/TL_account.java", [
 ])
 
 patch(wallet / "PasswordRequest.java", [
-    ("    private static final class RequestScope {", """    static <Result extends TLObject> void openWithPassword(
+    ("    private static final class RequestScope {", """    static void openWalletTransferPassword(
         int currentAccount,
-        Utilities.CallbackReturn<TLRPC.InputCheckPasswordSRP, TLMethod<Result>> makeRequest,
-        Utilities.Callback3<Result, TLRPC.TL_error, TLRPC.InputCheckPasswordSRP> done,
+        Utilities.Callback2<TL_account.tmpPassword, TLRPC.TL_error> done,
         Runnable cleanup
     ) {
         final RequestScope scope = new RequestScope(cleanup);
@@ -53,7 +52,7 @@ patch(wallet / "PasswordRequest.java", [
             }
             if (password == null) {
                 try {
-                    done.run(null, error, null);
+                    done.run(null, error);
                 } finally {
                     scope.close();
                 }
@@ -73,8 +72,15 @@ patch(wallet / "PasswordRequest.java", [
             final TwoStepVerificationActivity fragment = scope.passwordFragment();
             fragment.setCurrentAccount(currentAccount);
             fragment.setPassword(password);
-            fragment.setDelegate(1, proof -> init(currentAccount, makeRequest, null, proof,
-                fragment, done, false, true, scope));
+            fragment.setWalletTransferDelegate(token -> {
+                scope.delivering = true;
+                try {
+                    fragment.finishFragment();
+                    done.run(token, null);
+                } finally {
+                    scope.close();
+                }
+            });
             if (!owner.presentFragment(fragment)) {
                 scope.close();
             }
@@ -82,6 +88,85 @@ patch(wallet / "PasswordRequest.java", [
     }
 
     private static final class RequestScope {"""),
+])
+
+
+password_screen = root / "ui/TwoStepVerificationActivity.java"
+patch(password_screen, [
+    ("    private int delegateType;", """    private Utilities.Callback<TL_account.tmpPassword> walletTransferDelegate;
+    private boolean walletSrpRefreshAttempted;
+
+    public void setWalletTransferDelegate(Utilities.Callback<TL_account.tmpPassword> callback) {
+        this.walletTransferDelegate = callback;
+    }
+
+    private int delegateType;"""),
+    ("if (!passwordEntered || delegate != null) {",
+     "if (!passwordEntered || delegate != null || walletTransferDelegate != null) {"),
+    ("if (passwordEntered && delegate == null) {",
+     "if (passwordEntered && delegate == null && walletTransferDelegate == null) {"),
+    ("""        if (delegate != null) {
+            titleTextView.setText(getString(R.string.YourPassword));""",
+     """        if (delegate != null || walletTransferDelegate != null) {
+            titleTextView.setText(getString(R.string.YourPassword));"""),
+    ("""                            if ("SRP_ID_INVALID".equals(error.text)) {
+                                TL_account.getPassword getPasswordReq""",
+     """                            if ("SRP_ID_INVALID".equals(error.text)) {
+                                if (walletTransferDelegate != null && walletSrpRefreshAttempted) {
+                                    walletSrpRefreshAttempted = false;
+                                    needHideProgress();
+                                    showAlertWithText(getString(R.string.AppName), error.text);
+                                    return;
+                                }
+                                walletSrpRefreshAttempted = walletTransferDelegate != null;
+                                TL_account.getPassword getPasswordReq"""),
+    ("""                                        processDone();
+                                    }
+                                }), ConnectionsManager.RequestFlagWithoutLogin);
+                                return;
+                            }
+                            needHideProgress();""",
+     """                                        processDone();
+                                    } else if (walletTransferDelegate != null) {
+                                        walletSrpRefreshAttempted = false;
+                                        needHideProgress();
+                                        showAlertWithText(getString(R.string.AppName), error2.text);
+                                    }
+                                }), ConnectionsManager.RequestFlagWithoutLogin);
+                                return;
+                            }
+                            walletSrpRefreshAttempted = false;
+                            needHideProgress();"""),
+    ("""                    ConnectionsManager.getInstance(currentAccount).sendRequest(req, requestDelegate, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                } else {
+                    TLRPC.TL_error error = new TLRPC.TL_error();
+                    error.text = "PASSWORD_HASH_INVALID";
+                    requestDelegate.run(null, error);
+                }
+            });""",
+     """                    if (walletTransferDelegate != null) {
+                        final TL_account.getTmpPassword tokenRequest = new TL_account.getTmpPassword();
+                        tokenRequest.password = req.password;
+                        tokenRequest.period = 60;
+                        ConnectionsManager.getInstance(currentAccount).sendRequestTyped(tokenRequest, AndroidUtilities::runOnUIThread, (token, error) -> {
+                            if (token != null) {
+                                walletSrpRefreshAttempted = false;
+                                needHideProgress();
+                                AndroidUtilities.hideKeyboard(passwordEditText);
+                                walletTransferDelegate.run(token);
+                            } else {
+                                requestDelegate.run(null, error);
+                            }
+                        }, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                    } else {
+                        ConnectionsManager.getInstance(currentAccount).sendRequest(req, requestDelegate, ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin);
+                    }
+                } else {
+                    TLRPC.TL_error error = new TLRPC.TL_error();
+                    error.text = "PASSWORD_HASH_INVALID";
+                    requestDelegate.run(null, error);
+                }
+            });"""),
 ])
 
 patch(root / "messenger/AppGlobalConfig.java", [
@@ -97,37 +182,40 @@ patch(wallet / "GramWallet.java", [
         return AppGlobalConfig.getInstance(currentAccount).walletInternalGram.get();
     }
 
-    boolean canSendKiteTransferTo(TLRPC.User user) {
-        return user != null && !user.bot && !user.deleted && user.id > 0
+    boolean canSendKiteTransferTo(TLRPC.User user, String address) {
+        if (user == null) {
+            return WalletEngine2.isValidRecipientAddress(address) && !addressEquals(getAddress(), address);
+        }
+        return !user.bot && !user.deleted && user.id > 0
             && user.id != UserConfig.getInstance(currentAccount).getClientUserId();
     }
 
-    void sendKiteTransfer(TLRPC.User user, long amount, String comment, long randomId,
+    void sendKiteTransfer(TLRPC.User user, String address, long amount, String comment, long randomId,
                           Utilities.Callback<String> completed) {
-        if (!usesKiteInternalTransfers() || !canSendKiteTransferTo(user) || amount <= 0 || randomId == 0) {
+        if (!usesKiteInternalTransfers() || !canSendKiteTransferTo(user, address) || amount <= 0 || randomId == 0) {
             completed.run("USER_ID_INVALID");
             return;
         }
 
         final boolean[] dispatched = {false};
-        PasswordRequest.<TL_account.tmpPassword>openWithPassword(currentAccount, proof -> {
-            final TL_account.getTmpPassword request = new TL_account.getTmpPassword();
-            request.password = proof;
-            request.period = 60;
-            return request;
-        }, (token, error, proof) -> {
+        PasswordRequest.openWalletTransferPassword(currentAccount, (token, error) -> {
             dispatched[0] = true;
             if (token == null || token.tmp_password == null || token.tmp_password.length != 32) {
                 completed.run(error == null ? "WALLET_TRANSFER_SEND_FAILED" : error.text);
                 return;
             }
             final TL_wallet.sendTransfer request = new TL_wallet.sendTransfer();
-            request.user_id = MessagesController.getInstance(currentAccount).getInputUser(user);
+            request.user_id = user == null ? new TLRPC.TL_inputUserEmpty()
+                : MessagesController.getInstance(currentAccount).getInputUser(user);
             request.random_id = randomId;
             try {
-                request.data_normal = new JSONObject()
-                    .put("version", 1)
-                    .put("recipient_user_id", user.id)
+                final JSONObject body = new JSONObject().put("version", 1);
+                if (user == null) {
+                    body.put("recipient_address", address);
+                } else {
+                    body.put("recipient_user_id", user.id);
+                }
+                request.data_normal = body
                     .put("random_id", randomId)
                     .put("amount_nanoton", amount)
                     .put("comment", comment)
@@ -191,11 +279,12 @@ patch(wallet / "WalletSendEnterAmount.java", [
     ("""            && !loadingRecipient
             && amount > 0""",
      """            && !loadingRecipient
-            && (!wallet.usesKiteInternalTransfers() || wallet.canSendKiteTransferTo(recipientUser))
+            && (!wallet.usesKiteInternalTransfers() || wallet.canSendKiteTransferTo(recipientUser, getAddress()))
             && amount > 0"""),
     ("    private boolean sendingToUser;", """    private boolean sendingToUser;
     private long kiteRandomId;
     private long kiteRecipientId;
+    private String kiteRecipientAddress;
     private long kiteAmount;
     private String kiteComment;"""),
     ("""        if (fee >= 0 && _amount + fee > balance) {""",
@@ -204,8 +293,10 @@ patch(wallet / "WalletSendEnterAmount.java", [
             return;
         }
         if (fee >= 0 && _amount + fee > balance) {"""),
+    ("final boolean showFee = !(wallet.isGaslessAvailable() && !GramWallet.addressEquals(wallet.getAddress(), getAddress())) && hasEnteredAmount;",
+     "final boolean showFee = !wallet.usesKiteInternalTransfers() && !(wallet.isGaslessAvailable() && !GramWallet.addressEquals(wallet.getAddress(), getAddress())) && hasEnteredAmount;"),
     ("    private void returnToChat() {", """    private void sendKiteTransfer(GramWallet wallet, long amount) {
-        if (!wallet.canSendKiteTransferTo(recipientUser)) return;
+        if (!wallet.canSendKiteTransferTo(recipientUser, getAddress())) return;
         if (comment_encrypted && getPublicKey() != null && !TextUtils.isEmpty(comment)) {
             if (getContext() == null) return;
             final AlertDialog.Builder dialog = new AlertDialog.Builder(getContext());
@@ -217,19 +308,22 @@ patch(wallet / "WalletSendEnterAmount.java", [
         }
 
         final String message = comment == null ? "" : comment;
-        if (kiteRandomId == 0 || kiteRecipientId != recipientUser.id || kiteAmount != amount
-                || !TextUtils.equals(kiteComment, message)) {
+        final String address = getAddress();
+        final long recipientId = recipientUser == null ? 0 : recipientUser.id;
+        if (kiteRandomId == 0 || kiteRecipientId != recipientId || kiteAmount != amount
+                || !TextUtils.equals(kiteRecipientAddress, address) || !TextUtils.equals(kiteComment, message)) {
             do {
                 kiteRandomId = Utilities.random.nextLong();
             } while (kiteRandomId == 0);
-            kiteRecipientId = recipientUser.id;
+            kiteRecipientId = recipientId;
+            kiteRecipientAddress = address;
             kiteAmount = amount;
             kiteComment = message;
         }
         hideAmountKeyboard();
         sendingToUser = true;
         sendButton.setLoading(true);
-        wallet.sendKiteTransfer(recipientUser, amount, message, kiteRandomId, error -> {
+        wallet.sendKiteTransfer(recipientUser, address, amount, message, kiteRandomId, error -> {
             sendingToUser = false;
             sendButton.setLoading(false);
             if (error != null) {
@@ -239,7 +333,7 @@ patch(wallet / "WalletSendEnterAmount.java", [
                 return;
             }
             kiteRandomId = 0;
-            if (openChat) {
+            if (openChat && recipientUser != null) {
                 returnToChat();
             } else {
                 returnToWallet();
