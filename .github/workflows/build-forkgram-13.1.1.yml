@@ -91,6 +91,7 @@ jobs:
           grep -q 'kitegrams_background' forkgram/TMessagesProj/src/main/res/mipmap-anydpi-v26/icon_01_launcher.xml
 
       - name: Integrate the wallet gift collection
+        working-directory: kgbuild
         run: python3 scripts/patch_kitegrams_wallet_nft.py forkgram
 
       - name: Add the snowfall overlay
@@ -151,7 +152,7 @@ jobs:
           cd out
           sha256sum "$APK_NAME" | tee SHA256SUMS.txt
           gh release create "$TAG" \
-            --repo "$GITHUB_REPOSITORY" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "KiteGrams $APP_VERSION_NAME (Forkgram 13.1.1 source)" \
             --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding, GRAM Wallet gift collections, gifts kept visible in profiles, and the snowfall overlay (Settings -> Snowflakes: size, speed, density, wind)." \
             "$APK_NAME" "SHA256SUMS.txt"
