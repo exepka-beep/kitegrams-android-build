@@ -13,7 +13,7 @@ jobs:
     env:
       FORKGRAM_REPO: forkgram/TelegramAndroid
       FORKGRAM_REF: '13.1.1.0'
-      APP_VERSION_NAME: '13.1.1-profile-v2-wallet'
+      APP_VERSION_NAME: '13.1.1-profile-fix'
       EXPECTED_CERT_SHA256: 'B4B104637C6C1BC3BE465239DA25E7BBB35D725DE928EAC97EF0A24FE608C91E'
 
     steps:
@@ -98,9 +98,9 @@ jobs:
         working-directory: kgbuild
         run: python3 scripts/patch_kitegrams_wallet_transfer.py forkgram
 
-      - name: Enable Profile v2 for KiteGrams users
+      - name: Keep the full profile available from Settings
         working-directory: kgbuild
-        run: python3 scripts/patch_kitegrams_profile_v2.py forkgram
+        run: python3 scripts/patch_kitegrams_profile.py forkgram
 
       - name: Enable pinning and wearing wallet gifts
         working-directory: kgbuild
@@ -153,7 +153,7 @@ jobs:
           "$BT/aapt" dump badging "$APK" | head -3
           VC="$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\\([0-9]*\\)'.*/\\1/p" | head -1)"
           echo "versionCode=$VC"
-          case "$VC" in 7247*) ;; *) echo "FAIL: unexpected versionCode $VC" >&2; exit 1;; esac
+          case "$VC" in 7248*) ;; *) echo "FAIL: unexpected versionCode $VC" >&2; exit 1;; esac
           mkdir -p out
           cp "$APK" "out/$APK_NAME"
           "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/kg-cert.txt
@@ -166,7 +166,7 @@ jobs:
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "KiteGrams $APP_VERSION_NAME (Forkgram 13.1.1 source)" \
-            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding, Profile v2, 2FA-authorized transfers to accounts and wallet addresses, GRAM Wallet gift collections, pinning and wearing wallet gifts from profiles, and the snowfall overlay (Settings -> Snowflakes: size, speed, density, wind)." \
+            --notes "Built from forkgram/TelegramAndroid 13.1.1.0 with KiteGrams server, RSA key, branding, restored full Android profiles, 2FA-authorized transfers to accounts and wallet addresses, GRAM Wallet gift collections, pinning and wearing wallet gifts from profiles, and the snowfall overlay (Settings -> Snowflakes: size, speed, density, wind)." \
             "$APK_NAME" "SHA256SUMS.txt"
 
       - name: Upload artifact

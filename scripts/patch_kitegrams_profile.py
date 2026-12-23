@@ -1,0 +1,36 @@
+from pathlib import Path
+import sys
+
+ui = Path(sys.argv[1]) / "TMessagesProj/src/main/java/org/telegram/ui"
+
+
+def patch(path, pairs):
+    source = path.read_text(encoding="utf-8")
+    for before, after in pairs:
+        if source.count(before) != 1:
+            raise RuntimeError(f"Unexpected code in {path}: {before[:100]}")
+        source = source.replace(before, after, 1)
+    path.write_text(source, encoding="utf-8")
+
+
+patch(ui / "SettingsActivity.java", [
+    ("""        items.add(SettingCell.Factory.of(1, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,""",
+     """        items.add(SettingCell.Factory.of(120, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
+            R.drawable.settings_account, getString(R.string.MyProfile)));
+        items.add(SettingCell.Factory.of(1, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,"""),
+    ("""        switch (item.id) {
+            case 1:
+                presentSettingFragment(new UserInfoActivity());""",
+     """        switch (item.id) {
+            case 120: {
+                final Bundle profileArgs = new Bundle();
+                profileArgs.putLong("user_id", getUserConfig().getClientUserId());
+                profileArgs.putBoolean("my_profile", true);
+                final ProfileActivity profile = new ProfileActivity(profileArgs);
+                profile.setCurrentAccount(currentAccount);
+                presentSettingFragment(profile);
+                break;
+            }
+            case 1:
+                presentSettingFragment(new UserInfoActivity());"""),
+])
