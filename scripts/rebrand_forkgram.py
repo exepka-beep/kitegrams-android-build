@@ -143,7 +143,7 @@ def main():
     patch_exact(
         os.path.join(ROOT, "gradle.properties"),
         [
-            ("APP_VERSION_CODE=7237", "APP_VERSION_CODE=7253"),
+            ("APP_VERSION_CODE=7237", "APP_VERSION_CODE=7254"),
             ("APP_ID=0", "APP_ID=3893395"),
             ("APP_HASH=0", "APP_HASH=e2adbe11ee0f092ced6043c4e051fdda"),
             (
