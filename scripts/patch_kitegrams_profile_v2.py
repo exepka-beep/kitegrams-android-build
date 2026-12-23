@@ -13,6 +13,28 @@ def patch(path, pairs):
     path.write_text(source, encoding="utf-8")
 
 
+patch(ui / "MainTabsActivity.java", [
+    ("""            args.putBoolean("my_profile", true);
+            // args.putBoolean("expandPhoto", true);
+            args.putBoolean("hasMainTabs", true);
+            return new ProfileActivity(args);""",
+     """            args.putBoolean("is_main", true);
+            return new ProfileActivity2(args);"""),
+])
+
+patch(ui / "DialogsActivity.java", [
+    ("""                args.putLong(isChat ? "chat_id" : "user_id", isChat ? chat.id : user.id);
+                presentFragment(new ProfileActivity(args));""",
+     """                args.putLong(isChat ? "chat_id" : "user_id", isChat ? chat.id : user.id);
+                if (!isChat && !user.bot) {
+                    final ProfileActivity2 profile = new ProfileActivity2(args);
+                    profile.setCurrentAccount(currentAccount);
+                    presentFragment(profile);
+                } else {
+                    presentFragment(new ProfileActivity(args));
+                }"""),
+])
+
 patch(ui / "Components/ChatAvatarContainer.java", [
     ("import org.telegram.ui.ProfileActivity;",
      "import org.telegram.ui.ProfileActivity;\nimport org.telegram.ui.ProfileActivity2;"),
@@ -62,7 +84,10 @@ import org.telegram.ui.Wallet.ProfileWalletCardDialog;"""),
     ("""        final ActionBarMenu menu = actionBar.createMenu();
 
         final ContainerView""",
-     """        final ActionBarMenu menu = actionBar.createMenu();
+     """        if (isMain) {
+            actionBar.setBackButtonImage(0);
+        }
+        final ActionBarMenu menu = actionBar.createMenu();
         final org.telegram.ui.ActionBar.ActionBarMenuItem details = menu.addItem(1, R.drawable.ic_ab_other);
         details.addSubItem(2, R.drawable.settings_account, getString(R.string.OpenProfile));
         details.addSubItem(3, R.drawable.settings_gift, getString(R.string.ProfileGifts));
