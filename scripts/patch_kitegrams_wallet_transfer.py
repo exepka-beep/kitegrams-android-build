@@ -33,7 +33,7 @@ patch(root / "tgnet/tl/TL_account.java", [
 ])
 
 patch(wallet / "PasswordRequest.java", [
-    ("    private static final class RequestScope {", """    static void openWalletTransferPassword(
+    ("    private static final class RequestScope {", """    public static void openWalletTransferPassword(
         int currentAccount,
         Utilities.Callback2<TL_account.tmpPassword, TLRPC.TL_error> done,
         Runnable cleanup
