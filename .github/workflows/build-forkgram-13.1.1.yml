@@ -118,6 +118,10 @@ jobs:
         working-directory: kgbuild
         run: python3 scripts/patch_kite_wallet_return.py forkgram
 
+      - name: Install KiteGrams Studio
+        working-directory: kgbuild
+        run: python3 scripts/patch_kite_studio.py forkgram
+
       - name: Add the snowfall overlay
         working-directory: kgbuild
         run: |
