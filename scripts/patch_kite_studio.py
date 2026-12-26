@@ -13,13 +13,17 @@ def edit(file, *pairs):
 
 ui = root / "TMessagesProj/src/main/java/org/telegram/ui"
 shutil.copyfile(Path(__file__).with_name("KiteStudio.java"), ui / "KiteStudio.java")
+shutil.copyfile(Path(__file__).with_name("KiteEditor.java"), ui / "KiteEditor.java")
 edit(ui / "SettingsActivity.java",
     ("items.add(SettingCell.Factory.of(120,", '''items.add(SettingCell.Factory.of(121, IconBackgroundColors.BLUE.top, IconBackgroundColors.BLUE.bottom,
             R.drawable.settings_account, "Оформление профиля"));
         items.add(SettingCell.Factory.of(120,'''),
-    ("case 120: {", '''case 121:
-                KiteStudio.open(getParentActivity(), getUserConfig().getClientUserId());
+    ("case 120: {", '''case 121: {
+                final KiteEditor editor = new KiteEditor();
+                editor.setCurrentAccount(currentAccount);
+                presentSettingFragment(editor);
                 break;
+            }
             case 120: {'''))
 edit(ui / "ProfileActivity.java",
     ("private long userId;", "private long userId;\n    private final KiteStudio kiteStudio = new KiteStudio();"),

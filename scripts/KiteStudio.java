@@ -19,15 +19,6 @@ public final class KiteStudio {
     private static final LruCache<String,Bitmap> images = new LruCache<String,Bitmap>(8192) {
         protected int sizeOf(String key, Bitmap value) { return 1 + value.getByteCount()/1024; }
     };
-    public static void open(android.app.Activity activity, long uid) {
-        if (activity == null) return;
-        try {
-            activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse(BASE+"?id="+uid)));
-        } catch (RuntimeException e) {
-            android.widget.Toast.makeText(activity,"@kitegramsbot · /studio",android.widget.Toast.LENGTH_LONG).show();
-        }
-    }
 
     private static byte[] read(String url, int max) throws Exception {
         if (!url.startsWith(BASE)) throw new IOException();
@@ -47,7 +38,7 @@ public final class KiteStudio {
             }
         } finally { c.disconnect(); }
     }
-    private static Bitmap bitmap(String url) {
+    static Bitmap bitmap(String url) {
         if (url.isEmpty()) return null;
         Bitmap cached=images.get(url);
         if(cached!=null) return cached;
