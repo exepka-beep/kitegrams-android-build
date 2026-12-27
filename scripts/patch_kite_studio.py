@@ -12,6 +12,14 @@ def edit(file, *pairs):
     file.write_text(text, encoding="utf-8")
 
 ui = root / "TMessagesProj/src/main/java/org/telegram/ui"
+art = Path(__file__).resolve().parents[1] / "assets/studio"
+dest = root / "TMessagesProj/src/main/assets/kite_studio"
+dest.mkdir(parents=True, exist_ok=True)
+for kind, count in (("avatar",36),("name",6)):
+    for i in range(1,count+1):
+        if kind=="avatar" and i==32: continue
+        name=f"{kind}{i}.png"
+        shutil.copyfile(art/name, dest/name)
 shutil.copyfile(Path(__file__).with_name("KiteStudio.java"), ui / "KiteStudio.java")
 shutil.copyfile(Path(__file__).with_name("KiteEditor.java"), ui / "KiteEditor.java")
 edit(ui / "SettingsActivity.java",
@@ -87,7 +95,7 @@ edit(profile,
     ("params.leftMargin + nameTextView[a].getExactWidth() * nameScale", "params.leftMargin + (kiteFramed && a == 1 && params.width > 0 ? Math.min(params.width, nameTextView[a].getExactWidth()) : nameTextView[a].getExactWidth()) * nameScale"),
     ("private long userId;", "private long userId;\n    private final KiteStudio kiteStudio = new KiteStudio();"),
     ("super.onResume();", """super.onResume();
-        if (userId > 0) kiteStudio.start(userId,fragmentView,false,()->{
+        if (userId > 0) kiteStudio.start(currentAccount,userId,fragmentView,false,()->{
             if (fragmentView == null || listView == null) return;
             if (!kiteTags.equals(kiteStudio.tags())) {
                 kiteTags = kiteStudio.tags();
@@ -123,11 +131,11 @@ edit(ui / "Wallet/WalletCardComponent.java",
     ("private FrameLayout frontFace;", """private FrameLayout frontFace;
     private final org.telegram.ui.KiteStudio kiteStudio = new org.telegram.ui.KiteStudio();
     private long kiteOwner;
-    private void updateStudioOwner(long owner) {
+    private int kiteAccount;\n    private void updateStudioOwner(int account,long owner) {\n        kiteAccount = account;
         kiteOwner = owner;
-        if (isAttachedToWindow()) kiteStudio.bindCard(frontFace,owner);
+        if (isAttachedToWindow()) kiteStudio.bindCard(kiteAccount,frontFace,owner);
     }"""),
-    ("super.onAttachedToWindow();","super.onAttachedToWindow();\n        if (kiteOwner > 0) kiteStudio.bindCard(frontFace,kiteOwner);"),
+    ("super.onAttachedToWindow();","super.onAttachedToWindow();\n        if (kiteOwner > 0) kiteStudio.bindCard(kiteAccount,frontFace,kiteOwner);"),
     ("super.onDetachedFromWindow();","kiteStudio.stop();\n        super.onDetachedFromWindow();"),
-    ("if (currentWallet == null) return;", "if (currentWallet == null) return;\n        updateStudioOwner(UserConfig.getInstance(currentWallet.currentAccount).getClientUserId());"),
-    ("TL_wallet.card profileCard) {","TL_wallet.card profileCard) {\n        updateStudioOwner(user.id);"))
+    ("if (currentWallet == null) return;", "if (currentWallet == null) return;\n        updateStudioOwner(currentWallet.currentAccount,UserConfig.getInstance(currentWallet.currentAccount).getClientUserId());"),
+    ("TL_wallet.card profileCard) {","TL_wallet.card profileCard) {\n        updateStudioOwner(account,user.id);"))

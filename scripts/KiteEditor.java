@@ -69,11 +69,15 @@ public final class KiteEditor extends BaseFragment {
         target.setTag(url);target.setImageDrawable(null);
         if(url.isEmpty())return;
         pool.execute(()->{
-            Bitmap b=KiteStudio.bitmap(url);
+            Bitmap b=KiteStudio.bitmap(currentAccount,url);
             AndroidUtilities.runOnUIThread(()->{
                 if(gone || !url.equals(target.getTag()))return;
                 if(target==ribbon && b!=null)target.setImageDrawable(new KiteStudio.RibbonDrawable(b));
-                else target.setImageBitmap(b);
+                else if(b!=null)target.setImageBitmap(b);
+                else if(target!=banner && target!=frame && target!=ribbon){
+                    target.setImageResource(android.R.drawable.ic_popup_sync);
+                    target.setOnClickListener(v->{v.setOnClickListener(null);v.setClickable(false);image(target,url);});
+                }
             });
         });
     }
@@ -251,6 +255,7 @@ public final class KiteEditor extends BaseFragment {
                     box.setContentDescription(item.optString("title")+(allowed(code)?"":" · 99 звёзд"));
                     if(url.startsWith("https://")){
                         ImageView pic=art(box,-1,-1,0);pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        pic.setBackground(shape(0x127b899b,12));
                         int gap=dp(9);pic.setPadding(gap,gap,gap,gap);image(pic,url);
                     }else{
                         View swatch=new View(ctx);swatch.setBackground(fill(url,11));

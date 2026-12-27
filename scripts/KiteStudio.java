@@ -8,6 +8,10 @@ import android.os.SystemClock;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.json.JSONObject;
+import org.telegram.tgnet.ConnectionsManager;
+import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_bots;
+import org.telegram.messenger.ApplicationLoader;
 import java.net.*;
 import java.io.*;
 import java.util.concurrent.*;
@@ -38,12 +42,60 @@ public final class KiteStudio {
             }
         } finally { c.disconnect(); }
     }
-    static Bitmap bitmap(String url) {
+    // Only called by the image and profile executors, never by the main thread.
+    private static JSONObject request(int account, JSONObject payload) throws Exception {
+        TL_bots.invokeWebViewCustomMethod req=new TL_bots.invokeWebViewCustomMethod();
+        req.bot=new TLRPC.TL_inputUserSelf();
+        req.custom_method="kite.profile.studio.v1";
+        req.params=new TLRPC.TL_dataJSON();
+        req.params.data=payload.toString();
+        CountDownLatch ready=new CountDownLatch(1);
+        String[] result={null};
+        ConnectionsManager manager=ConnectionsManager.getInstance(account);
+        int id=manager.sendRequest(req,(answer,error)->{
+            if(answer instanceof TLRPC.TL_dataJSON)result[0]=((TLRPC.TL_dataJSON)answer).data;
+            ready.countDown();
+        });
+        if(!ready.await(10,TimeUnit.SECONDS)){
+            manager.cancelRequest(id,true);
+            throw new IOException();
+        }
+        if(result[0]==null)throw new IOException();
+        JSONObject data=new JSONObject(result[0]);
+        if(data.has("error"))throw new IOException();
+        return data;
+    }
+    private static byte[] imageBytes(int account,String url) throws Exception {
+        if(!url.startsWith(BASE))throw new IOException();
+        String path=url.substring(BASE.length());
+        if(path.matches("art/(avatar|name)[0-9]{1,2}[.]png")){
+            try(InputStream in=ApplicationLoader.applicationContext.getAssets().open("kite_studio/"+path.substring(4));
+                ByteArrayOutputStream buf=new ByteArrayOutputStream()){
+                byte[] block=new byte[8192];
+                for(int n;(n=in.read(block))!=-1;)buf.write(block,0,n);
+                return buf.toByteArray();
+            }catch(IOException ignored){}
+        }
+        try {
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            int size;
+            do {
+                JSONObject part=request(account,new JSONObject().put("op","asset").put("path",path).put("offset",bytes.size()));
+                size=part.getInt("size");
+                if(size<=0||size>1500000)throw new IOException();
+                byte[] chunk=android.util.Base64.decode(part.getString("bytes"),android.util.Base64.DEFAULT);
+                if(chunk.length<=0 || bytes.size()+chunk.length>size)throw new IOException();
+                bytes.write(chunk);
+            }while(bytes.size()<size);
+            return bytes.toByteArray();
+        }catch(Exception e){return read(url,1500000);}
+    }
+    static Bitmap bitmap(int account,String url) {
         if (url.isEmpty()) return null;
         Bitmap cached=images.get(url);
         if(cached!=null) return cached;
         try {
-            byte[] data=read(url,1500000);
+            byte[] data=imageBytes(account,url);
             BitmapFactory.Options o=new BitmapFactory.Options();
             o.inJustDecodeBounds=true;
             BitmapFactory.decodeByteArray(data,0,data.length,o);
@@ -66,7 +118,7 @@ public final class KiteStudio {
         RibbonDrawable name;
         String tags="",avatarUrl="";
         int[] bg,gradient,wallet;
-        Style(JSONObject j, boolean card) {
+        Style(int account, JSONObject j, boolean card) {
             wallet=colors(j.optString("wallet"));
             if(card) return;
             org.json.JSONArray values=j.optJSONArray("tags");
@@ -81,10 +133,10 @@ public final class KiteStudio {
             bg=colors(j.optString("background"));
             gradient=colors(j.optString("gradient"));
             avatarUrl=j.optString("avatar");
-            avatar=bitmap(avatarUrl);
-            Bitmap art=bitmap(j.optString("name"));
+            avatar=bitmap(account,avatarUrl);
+            Bitmap art=bitmap(account,j.optString("name"));
             if(art!=null) name=new RibbonDrawable(art);
-            banner=bitmap(j.optString("banner"));
+            banner=bitmap(account,j.optString("banner"));
         }
     }
     private Style s;
@@ -95,7 +147,7 @@ public final class KiteStudio {
         if(host!=null && tick!=null) host.removeCallbacks(tick);
         tick=null; host=null;
     }
-    public void start(long id, View view, boolean wallet, Runnable update) {
+    public void start(int account,long id, View view, boolean wallet, Runnable update) {
         if(view==null || id<=0) return;
         if(tick!=null && user==id && host==view) return;
         stop();
@@ -107,7 +159,10 @@ public final class KiteStudio {
                 queue.execute(()->{
                     Style value=null;
                     try {
-                        value=new Style(new JSONObject(new String(read(BASE+"profile/"+id,16384),"UTF-8")),wallet);
+                        JSONObject profile;
+                        try{profile=request(account,new JSONObject().put("op","profile").put("peer",id));}
+                        catch(Exception e){profile=new JSONObject(new String(read(BASE+"profile/"+id,16384),"UTF-8"));}
+                        value=new Style(account,profile,wallet);
                     } catch(Exception ignored) {}
                     final Style result=value;
                     AndroidUtilities.runOnUIThread(()->{
@@ -123,7 +178,7 @@ public final class KiteStudio {
         };
         tick.run();
     }
-    public void bindCard(ViewGroup face,long id) {
+    public void bindCard(int account,ViewGroup face,long id) {
         if(face==null || id<=0) return;
         if(card==null || card.getParent()!=face) {
             stop();
@@ -139,7 +194,7 @@ public final class KiteStudio {
             };
             face.addView(card,0,new ViewGroup.LayoutParams(-1,-1));
         }
-        start(id,card,true,()->card.invalidate());
+        start(account,id,card,true,()->card.invalidate());
     }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF rect=new RectF();

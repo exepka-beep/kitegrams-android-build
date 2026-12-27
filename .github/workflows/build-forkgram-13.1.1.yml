@@ -165,6 +165,16 @@ jobs:
           set -euxo pipefail
           APK="forkgram/TMessagesProj_App/build/outputs/apk/afat/release/app.apk"
           test -f "$APK"
+          python3 - "$APK" <<'PY'
+          from pathlib import Path
+          import sys, zipfile
+          art = list(Path("assets/studio").glob("*.png"))
+          assert len(art) == 41
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              for item in art:
+                  assert apk.read("assets/kite_studio/" + item.name) == item.read_bytes()
+          print("Verified 35 avatar frames and 6 name frames inside signed APK")
+          PY
           BT="$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")"
           "$BT/aapt" dump badging "$APK" | head -3
           VC="$("$BT/aapt" dump badging "$APK" | sed -n "s/.*versionCode='\\([0-9]*\\)'.*/\\1/p" | head -1)"
