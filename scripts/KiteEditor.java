@@ -26,7 +26,7 @@ public final class KiteEditor extends BaseFragment {
     private Context ctx;
     private LinearLayout body,tabs,grid;
     private FrameLayout hero,face,titleBox;
-    private ImageView banner,frame,ribbon,mark;
+    private ImageView banner,frame,ribbon;
     private TextView title,tag,apply,photo,card;
     private int bg,fg,blue,muted;
     private boolean busy,ready,all,changed,checkout,gone;
@@ -37,8 +37,8 @@ public final class KiteEditor extends BaseFragment {
     private final Map<String,String> selected=new LinkedHashMap<>();
     private final Set<String> owned=new HashSet<>();
     private final Map<String,JSONObject> items=new LinkedHashMap<>();
-    private static final String[] kinds={"avatar","name","gradient","background","badge","wallet"};
-    private static final String[] labels={"Аватар","Имя","Градиент","Фон","Значок","Карта"};
+    private static final String[] kinds={"avatar","name","gradient","background","wallet"};
+    private static final String[] labels={"Аватар","Имя","Градиент","Фон","Карта"};
     private GradientDrawable shape(int color,int r) {
         GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(r));return g;
     }
@@ -70,7 +70,11 @@ public final class KiteEditor extends BaseFragment {
         if(url.isEmpty())return;
         pool.execute(()->{
             Bitmap b=KiteStudio.bitmap(url);
-            AndroidUtilities.runOnUIThread(()->{if(!gone&&url.equals(target.getTag()))target.setImageBitmap(b);});
+            AndroidUtilities.runOnUIThread(()->{
+                if(gone || !url.equals(target.getTag()))return;
+                if(target==ribbon && b!=null)target.setImageDrawable(new KiteStudio.RibbonDrawable(b));
+                else target.setImageBitmap(b);
+            });
         });
     }
     @Override public View createView(Context context){
@@ -92,7 +96,8 @@ public final class KiteEditor extends BaseFragment {
         hero=new FrameLayout(ctx);body.addView(hero,new LinearLayout.LayoutParams(-1,dp(195)));
         banner=art(hero,-1,-1,0);banner.setScaleType(ImageView.ScaleType.CENTER_CROP);
         TLRPC.User user=getUserConfig().getCurrentUser();
-        name=user==null||android.text.TextUtils.isEmpty(user.first_name)?"KiteGrams":user.first_name;
+        name=user==null?"":((user.first_name==null?"":user.first_name)+" "+(user.last_name==null?"":user.last_name)).trim();
+        if(name.isEmpty())name="KiteGrams";
         face=new FrameLayout(ctx);hero.addView(face,new FrameLayout.LayoutParams(-1,-1));
         TextView letter=label(name.substring(0,name.offsetByCodePoints(0,1)),36,Color.WHITE);
         letter.setBackground(shape(0xff4598de,44));
@@ -103,14 +108,17 @@ public final class KiteEditor extends BaseFragment {
         FrameLayout.LayoutParams n=new FrameLayout.LayoutParams(-2,dp(38),Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         n.topMargin=dp(108);face.addView(titleBox,n);
         title=label(name,21,fg);title.setTypeface(AndroidUtilities.bold());
-        title.setMaxWidth(Math.max(dp(112),AndroidUtilities.displaySize.x-dp(130)));
+        title.setMaxWidth(Math.max(dp(72),AndroidUtilities.displaySize.x-dp(130)));
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         titleBox.addView(title,new FrameLayout.LayoutParams(-2,-1,Gravity.CENTER));
-        titleBox.setPadding(dp(49),0,dp(49),0);
+        titleBox.setPadding(dp(62),0,dp(62),0);
         ribbon=art(face,168,38,108);
-        mark=art(face,20,20,117);
         title.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,orr,ob)->{
-            ribbon.getLayoutParams().width=v.getWidth()+dp(90);ribbon.requestLayout();
-            mark.setTranslationX(-v.getWidth()/2f-dp(15));
+            int width=Math.max(dp(122),v.getWidth()+dp(106));
+            if(ribbon.getLayoutParams().width!=width){
+                ribbon.getLayoutParams().width=width;
+                ribbon.requestLayout();
+            }
         });
         tag=label("в сети",14,muted);tag.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams st=new FrameLayout.LayoutParams(-1,dp(26),Gravity.TOP);
@@ -173,7 +181,6 @@ public final class KiteEditor extends BaseFragment {
             if(ids!=null)for(int i=0;i<ids.length();i++)owned.add(ids.optString(i));
             JSONObject style=d.optJSONObject("style");
             if(style!=null){
-                String t=style.optString("tag");tag.setText(t.isEmpty()?"в сети":"в сети  ·  "+t);
                 if(!preserve)savedPhoto=style.optString("banner");
             }
             if(!preserve){
@@ -207,7 +214,14 @@ public final class KiteEditor extends BaseFragment {
         String grad=value("gradient");
         title.getPaint().setShader(grad.isEmpty()?null:new LinearGradient(0,0,Math.max(1,title.getPaint().measureText(name)),0,colors(grad),null,Shader.TileMode.MIRROR));
         title.invalidate();
-        image(frame,value("avatar"));image(ribbon,value("name"));image(mark,value("badge"));
+        RectF bounds=new RectF();
+        KiteStudio.frameBounds(bounds,0,dp(17)+dp(84)*.5f,dp(84),value("avatar"));
+        FrameLayout.LayoutParams placement=(FrameLayout.LayoutParams)frame.getLayoutParams();
+        placement.width=placement.height=Math.round(bounds.width());
+        placement.topMargin=Math.round(bounds.top);
+        frame.setTranslationX(bounds.centerX());
+        frame.setLayoutParams(placement);
+        image(frame,value("avatar"));image(ribbon,value("name"));
         if(ready)apply.setText(locked()==null?"Применить":"Открыть за 99 ⭐");
     }
     private void drawTiles(){
@@ -237,7 +251,7 @@ public final class KiteEditor extends BaseFragment {
                     box.setContentDescription(item.optString("title")+(allowed(code)?"":" · 99 звёзд"));
                     if(url.startsWith("https://")){
                         ImageView pic=art(box,-1,-1,0);pic.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                        int gap=dp(kind.equals("badge")?25:9);pic.setPadding(gap,gap,gap,gap);image(pic,url);
+                        int gap=dp(9);pic.setPadding(gap,gap,gap,gap);image(pic,url);
                     }else{
                         View swatch=new View(ctx);swatch.setBackground(fill(url,11));
                         FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-1,-1);params.setMargins(dp(12),dp(17),dp(12),dp(17));box.addView(swatch,params);
@@ -282,7 +296,13 @@ public final class KiteEditor extends BaseFragment {
             Object content=JSONObject.NULL;
             if(source!=null){
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
-                crop().compress(Bitmap.CompressFormat.JPEG,82,out);
+                Bitmap cropped=crop();
+                for(int quality:new int[]{82,70,56,42}){
+                    out.reset();
+                    cropped.compress(Bitmap.CompressFormat.JPEG,quality,out);
+                    if(out.size()<430000)break;
+                }
+                if(out.size()>=430000){note("Выбери другое фото");return;}
                 content=android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP);
             }
             data.put("banner",content);
@@ -348,6 +368,7 @@ public final class KiteEditor extends BaseFragment {
                 final Bitmap result=b;
                 AndroidUtilities.runOnUIThread(()->{
                     if(gone)return;changed=true;source=result;ox=oy=.5f;zoom=1;
+                    for(String key:kinds)if(!allowed(selected.get(key)))selected.remove(key);
                     selected.remove("background");kind="background";drawTiles();adjust();
                 });
             }catch(Exception e){AndroidUtilities.runOnUIThread(()->{if(!gone)note("Не удалось открыть фото");});}

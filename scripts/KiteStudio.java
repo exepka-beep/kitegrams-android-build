@@ -62,18 +62,28 @@ public final class KiteStudio {
         return c;
     }
     private static final class Style {
-        Bitmap avatar,name,badge,banner;
-        String tag="";
+        Bitmap avatar,banner;
+        RibbonDrawable name;
+        String tags="",avatarUrl="";
         int[] bg,gradient,wallet;
         Style(JSONObject j, boolean card) {
             wallet=colors(j.optString("wallet"));
             if(card) return;
-            tag=j.optString("tag");
+            org.json.JSONArray values=j.optJSONArray("tags");
+            if(values!=null) {
+                StringBuilder list=new StringBuilder();
+                for(int i=0;i<values.length();i++) {
+                    if(list.length()>0) list.append("  ·  ");
+                    list.append(values.optString(i));
+                }
+                tags=list.toString();
+            }
             bg=colors(j.optString("background"));
             gradient=colors(j.optString("gradient"));
-            avatar=bitmap(j.optString("avatar"));
-            name=bitmap(j.optString("name"));
-            badge=bitmap(j.optString("badge"));
+            avatarUrl=j.optString("avatar");
+            avatar=bitmap(avatarUrl);
+            Bitmap art=bitmap(j.optString("name"));
+            if(art!=null) name=new RibbonDrawable(art);
             banner=bitmap(j.optString("banner"));
         }
     }
@@ -161,43 +171,82 @@ public final class KiteStudio {
         v.getTextPaint().setShader(new LinearGradient(start,0,start+w,0,s.gradient,null,Shader.TileMode.MIRROR));
         if(tick!=null) v.postInvalidateDelayed(40);
     }
-    private void draw(Canvas c,Bitmap b,float x,float y,float w,float h) {
-        if(b==null || w<=0 || h<=0) return;
-        rect.set(x-w/2,y-h/2,x+w/2,y+h/2);
-        c.drawBitmap(b,null,rect,p);
-    }
-    public void overlay(Canvas c,View parent,View avatar,SimpleTextView title,SimpleTextView status) {
-        if(s==null || avatar==null || title==null || status==null || title.getAlpha()<.1f) return;
-        parent.getLocationInWindow(origin);
-        avatar.getLocationInWindow(loc);
-        float size=avatar.getWidth()*avatar.getScaleX();
-        if(size>dp(46) && size<dp(150)) {
-            p.setAlpha((int)(255*avatar.getAlpha()));
-            draw(c,s.avatar,loc[0]-origin[0]+size/2,loc[1]-origin[1]+size/2,size*1.25f,size*1.25f);
+    public String tags() {return s==null ? "" : s.tags;}
+    public boolean hasNameFrame() {return s!=null && s.name!=null;}
+
+    // Pixel coordinates of the opening in each built-in 304px frame.
+    private static final int[][] holes={{154,174,99},{156,174,103},{150,158,111},{152,154,105},{156,160,108},{152,158,99},{152,158,103},{152,160,121},{144,160,113},{150,134,109},{152,146,95},{142,134,104},{152,166,105},{150,158,113},{149,150,119},{152,156,123},{150,152,111},{146,154,127},{152,162,112},{164,150,111},{144,158,117},{154,154,117},{152,154,115},{144,146,111},{168,164,99},{152,154,103},{140,152,101},{154,158,121},{152,148,119},{144,152,121},{152,134,115},{152,152,119},{138,152,113},{152,152,115},{155,150,116},{138,150,121}};
+    static void frameBounds(RectF out,float x,float y,float size,String path) {
+        String file=path.substring(path.lastIndexOf('/')+1);
+        if(file.startsWith("avatar") && file.endsWith(".png") && file.length()>10) {
+            try {
+                int n=Integer.parseInt(file.substring(6,file.length()-4));
+                if(n>0 && n<=holes.length) {
+                    int[] v=holes[n-1];
+                    float scale=size/(2*v[2]);
+                    float left=x-v[0]*scale,top=y-v[1]*scale;
+                    out.set(left,top,left+304*scale,top+304*scale);
+                    return;
+                }
+            } catch(NumberFormatException ignored) {}
         }
-        p.setAlpha((int)(255*title.getAlpha()));
-        float w=title.getTextWidth()*title.getScaleX();
-        float x=title.getTextStartX()+w/2;
-        float y=title.getY()+title.getPaddingTop()+title.getTextHeight()*title.getScaleY()/2;
-        draw(c,s.name,x,y,w+dp(46),dp(32));
-        float bx=x-w/2-dp(15);
-        if(bx<dp(10)) bx=x+w/2+dp(32);
-        draw(c,s.badge,bx,y,dp(19),dp(19));
-        p.setAlpha(255);
-        if(!s.tag.isEmpty() && size>dp(55) && status.getAlpha()>.5f) {
-            float left=Math.max(x+w*.0f+dp(5),status.getX()+status.getTextWidth()*status.getScaleX()+dp(5));
-            float available=parent.getWidth()-left-dp(9);
-            if(available<dp(46)) return;
-            p.setTextSize(dp(11));p.setFakeBoldText(true);
-            float tw=p.measureText(s.tag);
-            if(tw>available-dp(12)) p.setTextScaleX((available-dp(12))/tw);
-            float ty=Math.max(y+dp(18),status.getY()+status.getPaddingTop()+status.getTextHeight()/2f);
-            rect.set(left,ty-dp(8),left+p.measureText(s.tag)+dp(12),ty+dp(8));
-            p.setColor(0xb321173e);
-            c.drawRoundRect(rect,dp(8),dp(8),p);
-            p.setColor(Color.WHITE);
-            c.drawText(s.tag,left+dp(6),ty-(p.ascent()+p.descent())/2,p);
-            p.setTextScaleX(1);p.setFakeBoldText(false);
+        float r=size*.625f;
+        out.set(x-r,y-r,x+r,y+r);
+    }
+
+    // Keep both ends and the thin borders intact as the center grows.
+    static final class RibbonDrawable extends android.graphics.drawable.Drawable {
+        private final Bitmap image;
+        private final Paint paint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final Rect src=new Rect();
+        private final RectF dst=new RectF();
+        private final int[] sx,sy;
+        private final int[] dx=new int[4],dy=new int[4];
+        RibbonDrawable(Bitmap bitmap) {
+            image=bitmap;
+            int w=image.getWidth(),h=image.getHeight();
+            int x=Math.round(w*(50f/176)),y=Math.round(Math.min(w*(9f/176),h*.30f));
+            sx=new int[]{0,x,w-x,w};
+            sy=new int[]{0,y,h-y,h};
+        }
+        public void setAlpha(int a){paint.setAlpha(a);}
+        public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);}
+        public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        public void draw(Canvas c) {
+            Rect b=getBounds();
+            if(b.isEmpty())return;
+            int x=Math.min(dp(50),b.width()/2),y=Math.min(dp(9),b.height()/2);
+            dx[0]=b.left;dx[1]=b.left+x;dx[2]=b.right-x;dx[3]=b.right;
+            dy[0]=b.top;dy[1]=b.top+y;dy[2]=b.bottom-y;dy[3]=b.bottom;
+            for(int i=0;i<3;i++)for(int j=0;j<3;j++){
+                src.set(sx[i],sy[j],sx[i+1],sy[j+1]);
+                dst.set(dx[i],dy[j],dx[i+1],dy[j+1]);
+                if(!src.isEmpty()&&!dst.isEmpty())c.drawBitmap(image,src,dst,paint);
+            }
+        }
+    }
+
+    public void overlay(Canvas c,View parent,View avatar,SimpleTextView title) {
+        if(s==null || avatar==null || title==null || title.getAlpha()<.1f)return;
+        float size=avatar.getWidth()*avatar.getScaleX();
+        if(size<=dp(55) || size>=dp(150))return;
+        if(s.avatar!=null) {
+            parent.getLocationInWindow(origin);
+            avatar.getLocationInWindow(loc);
+            frameBounds(rect,loc[0]-origin[0]+size/2,loc[1]-origin[1]+size/2,size,s.avatarUrl);
+            p.setAlpha((int)(255*avatar.getAlpha()));
+            c.drawBitmap(s.avatar,null,rect,p);
+            p.setAlpha(255);
+        }
+        if(s.name!=null && title.getWidth()>0 && title.getText()!=null) {
+            float w=Math.min(title.getExactWidth(),title.getWidth())*title.getScaleX();
+            float x=title.getX()+w/2;
+            float y=title.getY()+(title.getPaddingTop()+title.getTextHeight()*.5f)*title.getScaleY();
+            int width=Math.min(parent.getWidth()-dp(8),Math.max(dp(122),Math.round(w)+dp(106)));
+            int left=Math.max(dp(4),Math.min(parent.getWidth()-width-dp(4),Math.round(x-width/2f)));
+            s.name.setBounds(left,Math.round(y)-dp(19),left+width,Math.round(y)+dp(19));
+            s.name.setAlpha((int)(255*title.getAlpha()));
+            s.name.draw(c);
         }
     }
 }
